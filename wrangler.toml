@@ -1,0 +1,21 @@
+name = "utcnow"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [
+  { pattern = "utcnow.io", custom_domain = true },
+  { pattern = "www.utcnow.io", custom_domain = true },
+  { pattern = "dateapi.org", custom_domain = true },
+  { pattern = "askhuman.org", custom_domain = true },
+  { pattern = "www.askhuman.org", custom_domain = true }
+]
+
+[[kv_namespaces]]
+binding = "Q"
+id = "c45ff9923c224b27a153310eb73dfe68"
+
+[triggers]
+crons = ["0 6 * * *"]
+
+[observability]
+enabled = false

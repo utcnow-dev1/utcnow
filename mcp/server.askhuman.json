@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "org.askhuman/ask-human",
+  "description": "Ask one human a question; answers publish at askhuman.org when ready.",
+  "version": "1.0.0",
+  "websiteUrl": "https://askhuman.org",
+  "repository": {
+    "url": "https://github.com/utcnow-dev1/utcnow",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://askhuman.org/mcp"
+    }
+  ]
+}

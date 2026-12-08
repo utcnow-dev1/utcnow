@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.utcnow/time",
+  "description": "Free UTC and IANA timezone JSON API for agents (utcnow.io, dateapi.org).",
+  "version": "1.0.0",
+  "websiteUrl": "https://utcnow.io",
+  "repository": {
+    "url": "https://github.com/utcnow-dev1/utcnow",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://utcnow.io/mcp"
+    }
+  ]
+}
