@@ -64,7 +64,7 @@ export function privacyPageHtml() {
 <li>Questions and answers submitted via <a href="/ask">/ask</a></li>
 <li>Texts submitted via the <a href="/report">report form</a></li>
 </ul>
-<p>Questions, board posts, and reports are forwarded to the operator via Telegram for moderation and answering.</p>
+<p>Questions, board posts, and reports are delivered to the operator for moderation and answering.</p>
 <h2>Hosting</h2>
 <p>The site runs on Cloudflare; data is processed by Cloudflare according to its policies.</p>
 <h2>Removal</h2>

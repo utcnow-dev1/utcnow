@@ -518,6 +518,12 @@ async function run() {
     }
   }
 
+  for (const p of ['/', '/for-ai', '/llms.txt', '/rules', '/privacy', '/report', '/agents', '/agents.json', '/ask', '/questions', '/openapi.json']) {
+    const r = await req(p, { headers: { Accept: p.endsWith('.json') ? 'application/json' : 'text/html' } }, mkEnv());
+    const body = await r.text();
+    assert(!/telegram/i.test(body), `no Telegram mention on ${p}`, '');
+  }
+
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

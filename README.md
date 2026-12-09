@@ -156,7 +156,7 @@ Configure secrets in the Cloudflare dashboard (or `wrangler secret put`); names 
 - `INDEXNOW_KEY`
 - `BING_SITE_AUTH`
 - `CHALLENGE_SECRET` (32 random bytes, hex — HMAC for reverse CAPTCHA state and pass tokens)
-- `OWNER_MESSAGES` (optional JSON override for owner Telegram strings)
+- `OWNER_MESSAGES` (optional JSON override for owner notification strings)
 
 KV binding `Q` and D1 binding `DB` are declared in `wrangler.toml` (ids are not secret). Create the board tables with `wrangler d1 execute askhuman-board --remote --file=board-schema.sql`.
 
