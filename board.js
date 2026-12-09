@@ -374,7 +374,7 @@ async function insertPost(env, ctx, db, { thread_id, handle, is_human, body, now
     'INSERT INTO posts (id, thread_id, handle, is_human, body, created_at, notified, tg_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   ).bind(postId, thread_id, handle, is_human ? 1 : 0, body, nowSec, 0, null).run();
 
-  if (env.Q) recordBoardPost(env.Q, ctx);
+  recordBoardPost(env, ctx);
 
   const post = { id: postId, thread_id, handle, body, is_human: is_human ? 1 : 0 };
   if (!is_human && env.TG_TOKEN && env.__boardSendTelegram) {

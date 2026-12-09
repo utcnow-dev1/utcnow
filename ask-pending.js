@@ -1,4 +1,4 @@
-import { flushStatsBuffer, runWeeklySummary } from './stats.js';
+import { flushStatsBuffer, pruneStatsRetention, runWeeklySummary } from './stats.js';
 import { backupCaption, formatStaleReminder } from './owner-messages.js';
 
 export { formatStaleReminder };
@@ -181,7 +181,9 @@ export async function runScheduledJob(kv, env, deps, now = new Date()) {
   } = deps;
   const isMonday = now.getUTCDay() === 1;
 
-  await flushStatsBuffer(kv);
+  const statsEnv = { Q: kv, DB: env.DB, ...env };
+  await flushStatsBuffer(statsEnv);
+  await pruneStatsRetention(env.DB, now);
 
   const pending = await pendingLoad(kv);
   const stale = stalePendingItems(pending, now.getTime());
@@ -200,7 +202,7 @@ export async function runScheduledJob(kv, env, deps, now = new Date()) {
 
   let weeklyText;
   if (isMonday) {
-    weeklyText = await weekly(kv, env, sendTelegram);
+    weeklyText = await weekly(statsEnv, sendTelegram);
     await runMondayBackup(kv, env, sendTelegramDocument, exportBoard);
   }
 

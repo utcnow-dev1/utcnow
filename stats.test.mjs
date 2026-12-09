@@ -1,3 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { MockD1 } from './mock-d1.mjs';
 import {
   classify,
   pathGroup,
@@ -5,9 +10,17 @@ import {
   mergeDayRecords,
   formatWeeklySummary,
   recordVisit,
+  recordStat,
   flushStatsBuffer,
   resetStatsBuffer,
   sumCategoryTotals,
+  rowsToDayRecord,
+  loadDayStats,
+  loadWeekStats,
+  pruneStatsRetention,
+  STAT_UPSERT_SQL,
+  STAT_SELECT_DAY_SQL,
+  STAT_DELETE_BEFORE_DAY_SQL,
 } from './stats.js';
 
 let pass = 0;
@@ -102,19 +115,85 @@ const m = mergeDayRecords(
 ok(m.category.human.api === 2 && m.category.script.api === 1, 'merge categories', JSON.stringify(m.category));
 ok(m.bots.ai_crawler.GPTBot === 3, 'merge bots', '');
 
+{
+  const schemaPath = join(dirname(fileURLToPath(import.meta.url)), 'board-schema.sql');
+  const schema = readFileSync(schemaPath, 'utf8');
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema);
+  for (const sql of [STAT_UPSERT_SQL, STAT_SELECT_DAY_SQL, STAT_DELETE_BEFORE_DAY_SQL]) {
+    db.prepare(sql);
+    ok(true, `sqlite prepare ${sql.slice(0, 24)}`, '');
+  }
+  const day = '2026-12-09';
+  db.prepare(STAT_UPSERT_SQL).run(day, 'category', 'human:api');
+  db.prepare(STAT_UPSERT_SQL).run(day, 'category', 'human:api');
+  const row = db.prepare(STAT_SELECT_DAY_SQL).all(day);
+  ok(row[0]?.n === 2, 'sqlite upsert increments', JSON.stringify(row));
+}
+
 resetStatsBuffer();
 const kv = new MockKV();
-recordVisit(kv, null, 'GPTBot/1.0', '/now', 'utcnow.io');
-recordVisit(kv, null, 'Mozilla/5.0', '/', 'askhuman.org');
-recordVisit(kv, null, 'curl/8.0', '/api/timezone/Etc/UTC', 'utcnow.io');
-await flushStatsBuffer(kv);
+const envKv = { Q: kv };
+recordVisit(envKv, null, 'GPTBot/1.0', '/now', 'utcnow.io');
+recordVisit(envKv, null, 'Mozilla/5.0', '/', 'askhuman.org');
+recordVisit(envKv, null, 'curl/8.0', '/api/timezone/Etc/UTC', 'utcnow.io');
+await flushStatsBuffer(envKv);
 const day = new Date().toISOString().slice(0, 10);
 const raw = await kv.get(`st:${day}`);
 const parsed = JSON.parse(raw);
-ok(parsed.category.ai_crawler.api === 1, 'record crawler', JSON.stringify(parsed));
-ok(parsed.category.script.compat === 1, 'record script compat', JSON.stringify(parsed));
-ok(parsed.bots.ai_crawler.GPTBot === 1, 'record bot name', '');
-ok(parsed.hosts?.utcnow === 2 && parsed.hosts?.askhuman === 1, 'record hosts', JSON.stringify(parsed.hosts));
+ok(parsed.category.ai_crawler.api === 1, 'record crawler kv', JSON.stringify(parsed));
+ok(parsed.category.script.compat === 1, 'record script compat kv', JSON.stringify(parsed));
+ok(parsed.bots.ai_crawler.GPTBot === 1, 'record bot name kv', '');
+ok(parsed.hosts?.utcnow === 2 && parsed.hosts?.askhuman === 1, 'record hosts kv', JSON.stringify(parsed.hosts));
+
+resetStatsBuffer();
+const kvD1 = new MockKV();
+const db = new MockD1();
+const envD1 = { Q: kvD1, DB: db };
+recordVisit(envD1, null, 'GPTBot/1.0', '/now', 'utcnow.io');
+await flushStatsBuffer(envD1);
+const d1Day = await loadDayStats(envD1, day);
+ok(d1Day.category.ai_crawler?.api === 1, 'record visit d1', JSON.stringify(d1Day.category));
+ok(d1Day.bots.ai_crawler.GPTBot === 1, 'record visit d1 bot', '');
+ok(d1Day.hosts.utcnow === 1, 'record visit d1 host', '');
+
+resetStatsBuffer();
+const kvMerge = new MockKV();
+const dbMerge = new MockD1();
+await kvMerge.put(`st:${day}`, JSON.stringify({
+  category: { human: { ask: 5 } },
+  challenge: { passed: 2, failed: 1, issued: 0 },
+  hosts: { utcnow: 0, askhuman: 5 },
+}));
+const envMerge = { Q: kvMerge, DB: dbMerge };
+recordVisit(envMerge, null, 'GPTBot/1.0', '/now', 'utcnow.io');
+await flushStatsBuffer(envMerge);
+const mergedDay = await loadDayStats(envMerge, day);
+ok(mergedDay.category.human?.ask === 5 && mergedDay.category.ai_crawler?.api === 1, 'merge kv+d1 day', JSON.stringify(mergedDay.category));
+ok(mergedDay.challenge.passed === 2, 'merge kv challenge', '');
+
+const rows = rowsToDayRecord([
+  { grp: 'category', key: 'script:compat', n: 3 },
+  { grp: 'bot:ai_crawler', key: 'GPTBot', n: 2 },
+  { grp: 'host', key: 'utcnow', n: 10 },
+  { grp: 'challenge', key: 'issued', n: 4 },
+  { grp: 'board', key: 'posts', n: 7 },
+]);
+ok(rows.category.script.compat === 3 && rows.challenge.issued === 4 && rows.board.posts === 7, 'rowsToDayRecord', '');
+
+const dbBoard = new MockD1();
+recordStat({ DB: dbBoard }, null, 'board', 'posts');
+await flushStatsBuffer({ DB: dbBoard });
+const boardDay = await loadDayStats({ DB: dbBoard }, day);
+ok(boardDay.board.posts === 1, 'recordStat board', '');
+
+const week = await loadWeekStats({ DB: new MockD1(), Q: new MockKV() }, day);
+ok(week.keys.length === 7 && week.merged.length === 7, 'loadWeekStats keys', String(week.keys.length));
+
+const dbPrune = new MockD1();
+dbPrune.stats.set('2020-01-01\0host\0utcnow', 1);
+await pruneStatsRetention(dbPrune, new Date(`${day}T12:00:00Z`));
+ok(!dbPrune.stats.has('2020-01-01\0host\0utcnow'), 'pruneStatsRetention deletes old', '');
 
 const summary = formatWeeklySummary(
   ['2025-12-01', '2025-12-07'],

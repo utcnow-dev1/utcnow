@@ -1,5 +1,6 @@
 import { generateRound, normalizeAnswer as normGen } from './challenge-gen.js';
 import { ipRateKvKey, IP_RATE_TTL_SEC } from './ip-rate.js';
+import { STAT_UPSERT_SQL } from './stats.js';
 
 export const CHALLENGE_TOTAL_MS = 60_000;
 export const CHALLENGE_ROUNDS = 3;
@@ -162,9 +163,18 @@ export async function bumpChallengeIssue(kv, rl) {
   await kv.put(rl.key, String(rl.n + 1), { expirationTtl: IP_RATE_TTL_SEC });
 }
 
-export async function recordChallengeStats(kv, field) {
-  if (!kv) return;
+export async function recordChallengeStats(env, field) {
   const day = new Date().toISOString().slice(0, 10);
+  if (env?.DB) {
+    try {
+      await env.DB.prepare(STAT_UPSERT_SQL).bind(day, 'challenge', field).run();
+    } catch {
+      // stats must never break the challenge
+    }
+    return;
+  }
+  const kv = env?.Q;
+  if (!kv) return;
   const key = `st:${day}`;
   let rec;
   try {
@@ -195,13 +205,13 @@ export async function submitChallengeAnswers(env, challengeId, answers, nowMs) {
   const issuedAt = payload.i;
   const deadlineMs = issuedAt + CHALLENGE_TOTAL_MS;
   if (nowMs > deadlineMs) {
-    await recordChallengeStats(env.Q, 'failed');
+    await recordChallengeStats(env, 'failed');
     return { ok: false, status: 403, body: { error: 'failed', reason: 'time limit exceeded' } };
   }
 
   const content = await rebuildRoundContent(secret, payload);
   if (!Array.isArray(answers) || answers.length !== content.questions.length) {
-    await recordChallengeStats(env.Q, 'failed');
+    await recordChallengeStats(env, 'failed');
     return { ok: false, status: 403, body: { error: 'failed', reason: 'wrong answer' } };
   }
 
@@ -210,7 +220,7 @@ export async function submitChallengeAnswers(env, challengeId, answers, nowMs) {
     const given = normalizeAnswer(answers[i]);
     const accepted = [question.expected, ...(question.accept ?? [])].map(normalizeAnswer);
     if (!accepted.includes(given)) {
-      await recordChallengeStats(env.Q, 'failed');
+      await recordChallengeStats(env, 'failed');
       return { ok: false, status: 403, body: { error: 'failed', reason: 'wrong answer' } };
     }
   }
@@ -223,10 +233,10 @@ export async function submitChallengeAnswers(env, challengeId, answers, nowMs) {
       prevRoundsCheck = [];
     }
     if (!Array.isArray(prevRoundsCheck) || prevRoundsCheck.length !== CHALLENGE_ROUNDS - 1) {
-      await recordChallengeStats(env.Q, 'failed');
+      await recordChallengeStats(env, 'failed');
       return { ok: false, status: 403, body: { error: 'failed', reason: 'wrong answer' } };
     }
-    await recordChallengeStats(env.Q, 'passed');
+    await recordChallengeStats(env, 'passed');
     const elapsed = Math.round((nowMs - issuedAt) / 1000);
     const passNonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
     const passPayload = { n: passNonce, i: nowMs, e: elapsed };

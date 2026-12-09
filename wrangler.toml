@@ -6,6 +6,7 @@ routes = [
   { pattern = "utcnow.io", custom_domain = true },
   { pattern = "www.utcnow.io", custom_domain = true },
   { pattern = "dateapi.org", custom_domain = true },
+  { pattern = "www.dateapi.org", custom_domain = true },
   { pattern = "askhuman.org", custom_domain = true },
   { pattern = "www.askhuman.org", custom_domain = true }
 ]

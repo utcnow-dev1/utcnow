@@ -266,7 +266,7 @@ async function handleToolCall(name, args, ctx) {
 
   if (site === 'askhuman') {
     if (name === 'get_challenge') {
-      const res = await deps.handleChallengeGet(request, env, 'GET');
+      const res = await deps.handleChallengeGet(request, env, null, 'GET');
       const text = await res.text();
       return { content: [{ type: 'text', text }] };
     }

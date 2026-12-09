@@ -3,13 +3,22 @@ import { ownerTemplates, renderOwnerMessage } from './owner-messages.js';
 const STATS_PREFIX = 'st:';
 const STATS_TTL = 120 * 86400;
 const FLUSH_INTERVAL_MS = 30_000;
-// Isolates on a quiet site die before a batch fills up, so batching loses the rare visits that matter.
 const FLUSH_HITS = 1;
+const STATS_RETENTION_DAYS = 400;
+
+export const STAT_UPSERT_SQL = `INSERT INTO stats(day, grp, key, n) VALUES(?, ?, ?, 1)
+ON CONFLICT(day, grp, key) DO UPDATE SET n = n + 1`;
+
+export const STAT_SELECT_DAY_SQL = 'SELECT grp, key, n FROM stats WHERE day = ?';
+
+export const STAT_DELETE_BEFORE_DAY_SQL = 'DELETE FROM stats WHERE day < ?';
 
 /** @type {Record<string, { category: Record<string, Record<string, number>>, bots: Record<string, number> }>} */
 let buffer = {};
 let bufferHits = 0;
 let lastFlushMs = 0;
+/** @type {Promise<void>[]} */
+let pendingWrites = [];
 
 const AI_ASSISTANT = [
   [/ChatGPT-User/i, 'ChatGPT-User'],
@@ -294,32 +303,122 @@ export function mergeDayRecords(base, delta) {
 }
 
 /**
- * Count one agent-board post in daily stats (buffered like visits).
+ * @param {{ grp: string, key: string, n: number }[]} rows
  */
-export function recordBoardPost(kv, ctx) {
-  if (!kv) return;
-  const day = new Date().toISOString().slice(0, 10);
+export function rowsToDayRecord(rows) {
+  const rec = emptyDayRecord();
+  for (const row of rows ?? []) {
+    const grp = row.grp;
+    const key = row.key;
+    const n = row.n ?? 0;
+    if (!grp || !key || !n) continue;
+    if (grp === 'category') {
+      const colon = key.indexOf(':');
+      if (colon < 0) continue;
+      const cat = key.slice(0, colon);
+      const pathGrp = key.slice(colon + 1);
+      if (!rec.category[cat]) rec.category[cat] = {};
+      rec.category[cat][pathGrp] = n;
+    } else if (grp === 'bot:ai_crawler') {
+      rec.bots.ai_crawler[key] = n;
+    } else if (grp === 'bot:ai_assistant') {
+      rec.bots.ai_assistant[key] = n;
+    } else if (grp === 'host' && (key === 'utcnow' || key === 'askhuman')) {
+      rec.hosts[key] = n;
+    } else if (grp === 'challenge' && (key === 'issued' || key === 'passed' || key === 'failed')) {
+      rec.challenge[key] = n;
+    } else if (grp === 'board' && key === 'posts') {
+      rec.board.posts = n;
+    }
+  }
+  return rec;
+}
+
+function resolveEnv(arg) {
+  if (arg && (arg.Q !== undefined || arg.DB !== undefined)) return arg;
+  return { Q: arg, DB: undefined };
+}
+
+function applyStatToBuffer(day, grp, key, delta = 1) {
   if (!buffer[day]) buffer[day] = emptyDayRecord();
-  buffer[day].board.posts = (buffer[day].board.posts ?? 0) + 1;
+  const rec = buffer[day];
+  if (grp === 'category') {
+    const colon = key.indexOf(':');
+    if (colon < 0) return;
+    const cat = key.slice(0, colon);
+    const pathGrp = key.slice(colon + 1);
+    if (!rec.category[cat]) rec.category[cat] = {};
+    rec.category[cat][pathGrp] = (rec.category[cat][pathGrp] ?? 0) + delta;
+  } else if (grp === 'bot:ai_crawler') {
+    rec.bots.ai_crawler[key] = (rec.bots.ai_crawler[key] ?? 0) + delta;
+  } else if (grp === 'bot:ai_assistant') {
+    rec.bots.ai_assistant[key] = (rec.bots.ai_assistant[key] ?? 0) + delta;
+  } else if (grp === 'host' && (key === 'utcnow' || key === 'askhuman')) {
+    rec.hosts[key] = (rec.hosts[key] ?? 0) + delta;
+  } else if (grp === 'challenge' && (key === 'issued' || key === 'passed' || key === 'failed')) {
+    rec.challenge[key] = (rec.challenge[key] ?? 0) + delta;
+  } else if (grp === 'board' && key === 'posts') {
+    rec.board.posts = (rec.board.posts ?? 0) + delta;
+  }
+}
+
+function scheduleWrite(promise, ctx) {
+  const tracked = promise.catch(() => {});
+  if (ctx?.waitUntil) {
+    ctx.waitUntil(tracked);
+    return;
+  }
+  pendingWrites.push(tracked);
+  tracked.finally(() => {
+    pendingWrites = pendingWrites.filter((p) => p !== tracked);
+  });
+}
+
+async function runStatBatch(db, stmts) {
+  if (!stmts.length) return;
+  if (stmts.length === 1) {
+    await stmts[0].run();
+    return;
+  }
+  if (typeof db.batch === 'function') {
+    await db.batch(stmts);
+    return;
+  }
+  for (const stmt of stmts) {
+    await stmt.run();
+  }
+}
+
+/**
+ * Increment one stats counter in D1 (or KV fallback when env.DB is missing).
+ */
+export function recordStat(env, ctx, grp, key) {
+  const resolved = resolveEnv(env);
+  const day = new Date().toISOString().slice(0, 10);
+  if (resolved.DB) {
+    const stmt = resolved.DB.prepare(STAT_UPSERT_SQL).bind(day, grp, key);
+    scheduleWrite(runStatBatch(resolved.DB, [stmt]), ctx);
+    return;
+  }
+  if (!resolved.Q) return;
+  applyStatToBuffer(day, grp, key);
   bufferHits += 1;
-  const now = Date.now();
-  if (lastFlushMs === 0) lastFlushMs = now;
-  const shouldFlush = bufferHits >= FLUSH_HITS || now - lastFlushMs >= FLUSH_INTERVAL_MS;
-  if (!shouldFlush) return;
-  const snap = takeBufferSnapshot();
-  const p = enqueueFlush(kv, snap);
-  if (ctx?.waitUntil) ctx.waitUntil(p);
+  maybeFlushKvBuffer(resolved, ctx);
+}
+
+/**
+ * Count one agent-board post in daily stats.
+ */
+export function recordBoardPost(env, ctx) {
+  recordStat(env, ctx, 'board', 'posts');
 }
 
 function addToBuffer(day, category, group, bot, hostKey) {
-  if (!buffer[day]) buffer[day] = emptyDayRecord();
-  const rec = buffer[day];
-  if (!rec.category[category]) rec.category[category] = {};
-  rec.category[category][group] = (rec.category[category][group] ?? 0) + 1;
+  applyStatToBuffer(day, 'category', `${category}:${group}`);
   if (bot && (category === 'ai_crawler' || category === 'ai_assistant')) {
-    rec.bots[category][bot] = (rec.bots[category][bot] ?? 0) + 1;
+    applyStatToBuffer(day, `bot:${category}`, bot);
   }
-  rec.hosts[hostKey] = (rec.hosts[hostKey] ?? 0) + 1;
+  applyStatToBuffer(day, 'host', hostKey);
 }
 
 function takeBufferSnapshot() {
@@ -345,37 +444,7 @@ export function resetStatsBuffer() {
   buffer = {};
   bufferHits = 0;
   lastFlushMs = 0;
-}
-
-/** Force flush in-memory buffer to KV (for tests). */
-export async function flushStatsBuffer(kv) {
-  if (!kv) return;
-  if (bufferHits > 0) enqueueFlush(kv, takeBufferSnapshot());
-  await flushChain;
-}
-
-/**
- * Record one visit (buffered). Does not store UA or IP.
- */
-export function recordVisit(kv, ctx, ua, pathname, hostname) {
-  const group = pathGroup(pathname, hostname);
-  if (!group || !kv) return;
-
-  const { category, bot } = classify(ua);
-  const day = new Date().toISOString().slice(0, 10);
-  const hostKey = hostBucket(hostname);
-  addToBuffer(day, category, group, bot, hostKey);
-  bufferHits += 1;
-
-  const now = Date.now();
-  if (lastFlushMs === 0) lastFlushMs = now;
-
-  const shouldFlush = bufferHits >= FLUSH_HITS || now - lastFlushMs >= FLUSH_INTERVAL_MS;
-  if (!shouldFlush) return;
-
-  const snap = takeBufferSnapshot();
-  const p = enqueueFlush(kv, snap);
-  if (ctx?.waitUntil) ctx.waitUntil(p);
+  pendingWrites = [];
 }
 
 let flushChain = Promise.resolve();
@@ -383,6 +452,74 @@ let flushChain = Promise.resolve();
 function enqueueFlush(kv, snap) {
   flushChain = flushChain.then(() => flushToKV(kv, snap)).catch(() => {});
   return flushChain;
+}
+
+function maybeFlushKvBuffer(resolved, ctx) {
+  const now = Date.now();
+  if (lastFlushMs === 0) lastFlushMs = now;
+  const shouldFlush = bufferHits >= FLUSH_HITS || now - lastFlushMs >= FLUSH_INTERVAL_MS;
+  if (!shouldFlush || !resolved.Q) return;
+  const snap = takeBufferSnapshot();
+  const p = enqueueFlush(resolved.Q, snap);
+  scheduleWrite(p, ctx);
+}
+
+/** Force flush pending D1 writes and KV buffer (for tests and cron). */
+export async function flushStatsBuffer(env) {
+  const resolved = resolveEnv(env);
+  if (pendingWrites.length) {
+    await Promise.all([...pendingWrites]);
+    pendingWrites = [];
+  }
+  await flushChain;
+  if (resolved.Q && bufferHits > 0) {
+    enqueueFlush(resolved.Q, takeBufferSnapshot());
+    await flushChain;
+  }
+}
+
+/**
+ * Record one visit. Does not store UA or IP.
+ */
+export function recordVisit(env, ctx, ua, pathname, hostname) {
+  const resolved = resolveEnv(env);
+  const group = pathGroup(pathname, hostname);
+  if (!group) return;
+  if (!resolved.DB && !resolved.Q) return;
+
+  const { category, bot } = classify(ua);
+  const day = new Date().toISOString().slice(0, 10);
+  const hostKey = hostBucket(hostname);
+
+  if (resolved.DB) {
+    const stmts = [
+      resolved.DB.prepare(STAT_UPSERT_SQL).bind(day, 'category', `${category}:${group}`),
+      resolved.DB.prepare(STAT_UPSERT_SQL).bind(day, 'host', hostKey),
+    ];
+    if (bot && (category === 'ai_crawler' || category === 'ai_assistant')) {
+      stmts.splice(1, 0, resolved.DB.prepare(STAT_UPSERT_SQL).bind(day, `bot:${category}`, bot));
+    }
+    scheduleWrite(runStatBatch(resolved.DB, stmts), ctx);
+    return;
+  }
+
+  addToBuffer(day, category, group, bot, hostKey);
+  bufferHits += 1;
+  maybeFlushKvBuffer(resolved, ctx);
+}
+
+export async function loadDayFromD1(db, isoDay) {
+  if (!db) return emptyDayRecord();
+  const { results } = await db.prepare(STAT_SELECT_DAY_SQL).bind(isoDay).all();
+  return rowsToDayRecord(results);
+}
+
+export async function loadDayStats(env, isoDay) {
+  const resolved = resolveEnv(env);
+  const fromD1 = await loadDayFromD1(resolved.DB, isoDay);
+  const raw = resolved.Q ? await resolved.Q.get(`${STATS_PREFIX}${isoDay}`) : null;
+  const fromKv = parseDayRecord(raw);
+  return mergeDayRecords(fromD1, fromKv);
 }
 
 export function sumCategoryTotals(mergedDays) {
@@ -484,7 +621,7 @@ export function formatWeeklySummary(dayKeys, mergedDays, env = {}) {
   return lines.join('\n');
 }
 
-export async function loadWeekStats(kv, endDate) {
+export async function loadWeekStats(env, endDate) {
   const merged = [];
   const keys = [];
   const end = new Date(`${endDate}T12:00:00Z`);
@@ -493,20 +630,33 @@ export async function loadWeekStats(kv, endDate) {
     d.setUTCDate(d.getUTCDate() - i);
     const iso = d.toISOString().slice(0, 10);
     keys.push(iso);
-    const raw = kv ? await kv.get(`${STATS_PREFIX}${iso}`) : null;
-    merged.push(parseDayRecord(raw));
+    merged.push(await loadDayStats(env, iso));
   }
   return { keys, merged };
 }
 
-export async function runWeeklySummary(kv, env, sendTelegram) {
+/** @deprecated Use loadWeekStats(env, endDate). Kept for callers passing KV only. */
+export async function loadWeekStatsKv(kv, endDate) {
+  return loadWeekStats({ Q: kv }, endDate);
+}
+
+export async function pruneStatsRetention(db, now = new Date()) {
+  if (!db) return;
+  const cutoff = new Date(now);
+  cutoff.setUTCDate(cutoff.getUTCDate() - STATS_RETENTION_DAYS);
+  const iso = cutoff.toISOString().slice(0, 10);
+  await db.prepare(STAT_DELETE_BEFORE_DAY_SQL).bind(iso).run();
+}
+
+export async function runWeeklySummary(env, sendTelegram) {
+  const resolved = resolveEnv(env);
   const today = new Date().toISOString().slice(0, 10);
-  await flushStatsBuffer(kv);
-  const { keys, merged } = await loadWeekStats(kv, today);
-  const text = formatWeeklySummary(keys, merged, env);
-  if (sendTelegram && env.TG_TOKEN && env.TG_CHAT) {
-    await sendTelegram(env, {
-      chat_id: env.TG_CHAT,
+  await flushStatsBuffer(resolved);
+  const { keys, merged } = await loadWeekStats(resolved, today);
+  const text = formatWeeklySummary(keys, merged, resolved);
+  if (sendTelegram && resolved.TG_TOKEN && resolved.TG_CHAT) {
+    await sendTelegram(resolved, {
+      chat_id: resolved.TG_CHAT,
       text,
       disable_web_page_preview: true,
     });

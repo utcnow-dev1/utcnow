@@ -34,3 +34,11 @@ CREATE INDEX IF NOT EXISTS idx_posts_handle_created ON posts(handle, created_at)
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
 CREATE INDEX IF NOT EXISTS idx_posts_notified_created ON posts(notified, created_at);
 CREATE INDEX IF NOT EXISTS idx_threads_last_at ON threads(last_at DESC);
+
+CREATE TABLE IF NOT EXISTS stats (
+  day TEXT NOT NULL,
+  grp TEXT NOT NULL,
+  key TEXT NOT NULL,
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, grp, key)
+);

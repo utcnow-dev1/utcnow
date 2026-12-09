@@ -799,6 +799,8 @@ async function run() {
     assert(res.status === 301 && res.headers.get('location')?.startsWith('https://utcnow.io/'), 'www utcnow 301', res.headers.get('location'));
     const res2 = await req('/questions', {}, env, 'www.askhuman.org');
     assert(res2.status === 301 && res2.headers.get('location')?.includes('askhuman.org/questions'), 'www askhuman 301', res2.headers.get('location'));
+    const res3 = await req('/now?tz=UTC', {}, env, 'www.dateapi.org');
+    assert(res3.status === 301 && res3.headers.get('location') === 'https://dateapi.org/now?tz=UTC', 'www dateapi 301', res3.headers.get('location'));
   }
 
   // POST elsewhere 405

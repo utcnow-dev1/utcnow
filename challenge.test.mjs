@@ -89,7 +89,7 @@ if (buildRound) {
   const wc = (t) => t.split(/\s+/).filter(Boolean).length;
   const bad = {
     shape: 0, words: 0, paras: 0, repeats: 0, names: 0, digitsInQ: 0, answerInQ: 0, facts: 0,
-    spread: 0, types: 0, answerKnown: 0, textMismatch: 0, diffSeed: 0,
+    spread: 0, types: 0, answerKnown: 0, textMismatch: 0, diffSeed: 0, openings: 0, fillerDigits: 0, cyrillic: 0,
   };
   let prevText = '';
   for (let i = 0; i < 300; i += 1) {
@@ -114,6 +114,17 @@ if (buildRound) {
         seen.add(k);
       }
     }
+    // sentence-opening variety: no 3-word opening (digits masked) more than 4 times per round
+    const opens = new Map();
+    for (const p of r.paragraphs) {
+      for (const s of p) {
+        const o = s.text.toLowerCase().replace(/\d+/g, '#').split(/\s+/).slice(0, 3).join(' ');
+        opens.set(o, (opens.get(o) ?? 0) + 1);
+        if (!s.fact && /\d/.test(s.text)) bad.fillerDigits += 1;
+      }
+    }
+    if ([...opens.values()].some((v) => v > 4)) bad.openings += 1;
+    if (/[\u0400-\u04FF]/.test(r.text) || r.questions.some((q) => /[\u0400-\u04FF]/.test(q.q))) bad.cyrillic += 1;
     // names
     const chars = r.world.chars;
     const uniq = (arr) => new Set(arr).size === arr.length;

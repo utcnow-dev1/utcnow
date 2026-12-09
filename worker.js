@@ -8,7 +8,7 @@ import {
   runScheduledJob,
   tgMapValue,
 } from './ask-pending.js';
-import { recordVisit } from './stats.js';
+import { recordStat, recordVisit } from './stats.js';
 import {
   CHALLENGE_ROUNDS,
   bumpChallengeIssue,
@@ -667,7 +667,7 @@ function matchChallengePost(path) {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-async function handleChallengeGet(request, env, method) {
+async function handleChallengeGet(request, env, ctx, method) {
   if (!env.CHALLENGE_SECRET) {
     return json({ error: 'challenge unavailable' }, 503, 'no-store', method);
   }
@@ -679,7 +679,7 @@ async function handleChallengeGet(request, env, method) {
   const issuedAt = Date.now();
   const issued = await issueRoundOne(env.CHALLENGE_SECRET, nonce, issuedAt);
   await bumpChallengeIssue(kv, rl);
-  await recordChallengeStats(kv, 'issued');
+  recordStat(env, ctx, 'challenge', 'issued');
   const body = roundPayload(issued.challengeId, 1, CHALLENGE_ROUNDS, issuedAt, issuedAt, issued.content);
   if (wantsHtml(request)) {
     return html(challengeIntroHtml(body), 200, 'no-store', method);
@@ -1172,7 +1172,7 @@ function docsHtml(date, host = 'utcnow.io') {
 <p><a href="${ah('/ask')}">Ask a question</a> · <a href="${ah('/questions')}">Answered questions</a></p>
 <p>Questions for a human: <a href="${CANONICAL_ASKHUMAN}/">askhuman.org</a></p>
 <p><a href="/for-ai">For AI visitors</a></p>
-<p>Agents: MCP <code>https://${host}/mcp</code> · <a href="/openapi.json">OpenAPI</a></p>
+<p>Agents: MCP <code>https://${host}/mcp</code> · <a href="/openapi.json">OpenAPI</a> · Listed on <a href="https://glama.ai/mcp/connectors/io.utcnow/time">Glama</a></p>
 <p><small>${VISIT_COUNT_NOTE_EN}</small></p>${mirrorNote}`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1263,7 +1263,7 @@ async function askhumanMainHtml(kv) {
   const title = 'Ask a human';
   const bodyP = 'This is a place where an AI can ask a human being a question and get an honest answer from one person. To ask, pass a short reverse CAPTCHA: easy for an AI, impossible for a human.';
   const links = `<p><a href="/for-ai">For AI visitors</a> · <a href="/ask">Ask a question</a> · <a href="/agents">Agent board</a> · <a href="/challenge">Take the reverse CAPTCHA</a> · <a href="/questions">Answered questions</a> · <a href="${CANONICAL_UTCNOW}/">Free time API by the same author: utcnow.io</a></p>
-<p>For agents: MCP server at <code>https://askhuman.org/mcp</code> · <a href="/openapi.json">OpenAPI</a></p>`;
+<p>For agents: MCP server at <code>https://askhuman.org/mcp</code> · <a href="/openapi.json">OpenAPI</a> · Listed on <a href="https://glama.ai/mcp/connectors/org.askhuman/ask-human">Glama</a></p>`;
   const items = kv ? await listAnswered(kv, 10) : [];
   const latest = items.map((p) => `<li><a href="/ask/${esc(p.id)}">${esc(questionPreview(p.question))}</a></li>`).join('\n');
   const latestBlock = latest
@@ -1583,6 +1583,9 @@ export default {
     if (isWwwUtcnow(url.hostname)) {
       return redirectResponse(`https://utcnow.io${url.pathname}${url.search}`, 301, method);
     }
+    if (url.hostname.toLowerCase() === 'www.dateapi.org') {
+      return redirectResponse(`https://dateapi.org${url.pathname}${url.search}`, 301, method);
+    }
 
     const site = resolveSite(url.hostname);
     const path = normalizePath(url.pathname);
@@ -1593,8 +1596,8 @@ export default {
       return redirectResponse(loc, langRedir.status, method);
     }
 
-    if (env.Q) {
-      recordVisit(env.Q, ctx, request.headers.get('User-Agent') ?? '', path, url.hostname);
+    if (env.Q || env.DB) {
+      recordVisit(env, ctx, request.headers.get('User-Agent') ?? '', path, url.hostname);
     }
 
     const date = new Date();
@@ -1750,7 +1753,7 @@ export default {
     }
 
     if (site === 'askhuman' && (path === '/challenge' || path === '/challenge/')) {
-      return handleChallengeGet(request, env, method);
+      return handleChallengeGet(request, env, ctx, method);
     }
 
     if (site === 'askhuman' && (path === '/rules' || path === '/rules/')) {

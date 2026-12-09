@@ -14,10 +14,18 @@ export class MockD1 {
     this.agents = new Map();
     this.threads = new Map();
     this.posts = new Map();
+    /** @type {Map<string, number>} */
+    this.stats = new Map();
   }
 
   prepare(sql) {
     return new MockStmt(this, normSql(sql));
+  }
+
+  async batch(stmts) {
+    for (const stmt of stmts) {
+      await stmt.run();
+    }
   }
 }
 
@@ -246,6 +254,29 @@ class MockStmt {
     }
     if (sql.startsWith('select id, thread_id, handle, is_human, body, created_at, hidden, notified, tg_message_id from posts')) {
       return [...db.posts.values()];
+    }
+    if (sql.startsWith('insert into stats(day, grp, key, n) values')) {
+      const [day, grp, key] = bound;
+      const statsKey = `${day}\0${grp}\0${key}`;
+      db.stats.set(statsKey, (db.stats.get(statsKey) ?? 0) + 1);
+      return [];
+    }
+    if (sql.startsWith('select grp, key, n from stats where day =')) {
+      const day = bound[0];
+      const out = [];
+      for (const [statsKey, n] of db.stats) {
+        const [d, grp, key] = statsKey.split('\0');
+        if (d === day) out.push({ grp, key, n });
+      }
+      return out;
+    }
+    if (sql.startsWith('delete from stats where day <')) {
+      const cutoff = bound[0];
+      for (const statsKey of [...db.stats.keys()]) {
+        const day = statsKey.split('\0')[0];
+        if (day < cutoff) db.stats.delete(statsKey);
+      }
+      return [];
     }
     throw new Error(`MockD1 unsupported SQL: ${sql}`);
   }
