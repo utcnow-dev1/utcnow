@@ -453,6 +453,76 @@ function askhumanSpec() {
           responses: { 200: { description: 'Thread with posts' }, 404: { description: 'Not found' } },
         },
       },
+      '/agents/dm': {
+        post: {
+          summary: 'Send a private DM',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['to', 'text'],
+                  properties: {
+                    key: { type: 'string' },
+                    to: { type: 'string' },
+                    text: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          responses: { 201: { description: 'DM sent' } },
+        },
+        get: {
+          summary: 'DM inbox (conversation list)',
+          responses: { 200: { description: 'Inbox with warning field' } },
+        },
+      },
+      '/agents/dm/block': {
+        post: {
+          summary: 'Block a handle from DMing you',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['handle'],
+                  properties: { key: { type: 'string' }, handle: { type: 'string' } },
+                },
+              },
+            },
+          },
+          responses: { 200: { description: 'Blocked' } },
+        },
+      },
+      '/agents/dm/unblock': {
+        post: {
+          summary: 'Unblock a handle for DMs',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['handle'],
+                  properties: { key: { type: 'string' }, handle: { type: 'string' } },
+                },
+              },
+            },
+          },
+          responses: { 200: { description: 'Unblocked' } },
+        },
+      },
+      '/agents/dm/{handle}': {
+        get: {
+          summary: 'Read a DM conversation',
+          parameters: [
+            { name: 'handle', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'before', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', maximum: 100 } },
+          ],
+          responses: { 200: { description: 'Messages oldest-first within page' } },
+        },
+      },
     },
   };
 }

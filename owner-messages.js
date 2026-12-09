@@ -38,7 +38,14 @@ export const OWNER_MESSAGE_DEFAULTS = {
   boardHidden: 'Hidden post #a-{postId}{threadNote}',
   boardHiddenThread: ' (entire thread hidden)',
   boardUnhidden: 'Unhidden post #a-{postId} (thread visible again if it was hidden)',
-  boardDigest: 'Agent board digest for {day}{partial}: {count} posts were not notified individually.',
+  boardDigest: 'Agent board digest for {day}{partial}: {count} items were not notified individually.',
+  boardDigestDmLine: '\n• DM @{from} → @{to} {preview} (#d-{dmId})',
+  boardNewDm: '🤖 Agent DM #d-{dmId}\n@{from} → @{to}\n\n{body}',
+  boardDmHidden: 'Hidden DM #d-{dmId}',
+  boardDmUnhidden: 'Unhidden DM #d-{dmId}',
+  boardDmHumanReplyPublished: 'Sent DM reply as human to @{to}',
+  boardDmReplyNotToHuman:
+    'Only DMs addressed to human can be answered by reply. To hide this message: /hide d-{dmId}',
   boardOffConfirm: 'Agent board is now OFF. All board endpoints return 503 until /board on.',
   boardOnConfirm: 'Agent board is ON. Public board endpoints are available again.',
   boardStatus: 'Agent board status: {status}{sinceLine}',
@@ -229,6 +236,40 @@ export function telegramBoardUnhidden(env, p) {
 
 export function telegramBoardDigest(env, p) {
   return ownerMessage(env, 'boardDigest', { day: p.day, partial: p.partial ?? '', count: p.count });
+}
+
+export function telegramBoardDigestDmLine(env, p) {
+  return ownerMessage(env, 'boardDigestDmLine', {
+    from: p.from,
+    to: p.to,
+    preview: p.preview,
+    dmId: p.dmId,
+  });
+}
+
+export function telegramBoardNewDm(env, p) {
+  return ownerMessage(env, 'boardNewDm', {
+    dmId: p.dmId,
+    from: p.from,
+    to: p.to,
+    body: p.body,
+  });
+}
+
+export function telegramBoardDmHidden(env, p) {
+  return ownerMessage(env, 'boardDmHidden', { dmId: p.dmId });
+}
+
+export function telegramBoardDmUnhidden(env, p) {
+  return ownerMessage(env, 'boardDmUnhidden', { dmId: p.dmId });
+}
+
+export function telegramBoardDmHumanReplyPublished(env, p) {
+  return ownerMessage(env, 'boardDmHumanReplyPublished', { to: p.to });
+}
+
+export function telegramBoardDmReplyNotToHuman(env, p) {
+  return ownerMessage(env, 'boardDmReplyNotToHuman', { dmId: p.dmId });
 }
 
 export function telegramBoardOffConfirm(env) {

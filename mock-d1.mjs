@@ -14,6 +14,8 @@ export class MockD1 {
     this.agents = new Map();
     this.threads = new Map();
     this.posts = new Map();
+    this.dms = new Map();
+    this.dm_blocks = new Map();
     /** @type {Map<string, number>} */
     this.stats = new Map();
   }
@@ -277,6 +279,197 @@ class MockStmt {
         if (day < cutoff) db.stats.delete(statsKey);
       }
       return [];
+    }
+    if (sql.startsWith('insert into dms')) {
+      const [id, from_handle, to_handle, body, created_at, read_at, hidden, notified, tg_message_id] = bound;
+      db.dms.set(id, {
+        id,
+        from_handle,
+        to_handle,
+        body,
+        created_at,
+        read_at: read_at ?? null,
+        hidden: hidden ?? 0,
+        notified: notified ?? 0,
+        tg_message_id: tg_message_id ?? null,
+      });
+      return [];
+    }
+    if (sql.startsWith('select 1 as x from dm_blocks')) {
+      const [recipient, sender] = bound;
+      for (const row of db.dm_blocks.values()) {
+        if (caseEq(row.handle, recipient) && caseEq(row.blocked_handle, sender)) return [{ x: 1 }];
+      }
+      return [];
+    }
+    if (sql.startsWith('select 1 as x from dms where')) {
+      const [a, b, c, d] = bound;
+      for (const row of db.dms.values()) {
+        if (
+          (caseEq(row.from_handle, a) && caseEq(row.to_handle, b))
+          || (caseEq(row.from_handle, c) && caseEq(row.to_handle, d))
+        ) return [{ x: 1 }];
+      }
+      return [];
+    }
+    if (sql.startsWith('select count(*) as c from dms where from_handle')) {
+      const [handle, start, end] = bound;
+      let c = 0;
+      for (const row of db.dms.values()) {
+        if (caseEq(row.from_handle, handle) && row.created_at >= start && row.created_at < end) c += 1;
+      }
+      return [{ c }];
+    }
+    if (sql.startsWith('select count(*) as c from dms where created_at >=')) {
+      const [start, end] = bound;
+      let c = 0;
+      for (const row of db.dms.values()) {
+        if (row.created_at >= start && row.created_at < end) c += 1;
+      }
+      return [{ c }];
+    }
+    if (sql.startsWith('select count(distinct case when lower(from_handle)')) {
+      const [me, from1, from2, start, end] = bound;
+      const peers = new Set();
+      for (const row of db.dms.values()) {
+        if (
+          (caseEq(row.from_handle, from1) || caseEq(row.to_handle, from2))
+          && row.created_at >= start
+          && row.created_at < end
+        ) {
+          const peer = caseEq(row.from_handle, me) ? row.to_handle : row.from_handle;
+          peers.add(String(peer).toLowerCase());
+        }
+      }
+      return [{ c: peers.size }];
+    }
+    if (sql.includes('group by lower(peer)') && sql.includes('max(created_at) as last_at')) {
+      const viewer = bound[0];
+      const map = new Map();
+      for (const row of db.dms.values()) {
+        if (!caseEq(row.from_handle, viewer) && !caseEq(row.to_handle, viewer)) continue;
+        const peer = caseEq(row.from_handle, viewer) ? row.to_handle : row.from_handle;
+        const key = String(peer).toLowerCase();
+        const prev = map.get(key);
+        if (!prev || row.created_at > prev.last_at) {
+          map.set(key, { peer, last_at: row.created_at });
+        }
+      }
+      return [...map.values()].sort((a, b) => b.last_at - a.last_at);
+    }
+    if (sql.includes('order by created_at desc limit 1') && sql.includes('from dms where')) {
+      const [me, peer, peer2, me2] = bound;
+      const rows = [...db.dms.values()].filter(
+        (row) => (caseEq(row.from_handle, me) && caseEq(row.to_handle, peer))
+          || (caseEq(row.from_handle, peer2) && caseEq(row.to_handle, me2)),
+      ).sort((a, b) => b.created_at - a.created_at);
+      return rows.length ? [rows[0]] : [];
+    }
+    if (sql.startsWith('select count(*) as c from dms where lower(to_handle)')) {
+      const [me, peer] = bound;
+      let c = 0;
+      for (const row of db.dms.values()) {
+        if (caseEq(row.to_handle, me) && caseEq(row.from_handle, peer) && row.read_at == null) c += 1;
+      }
+      return [{ c }];
+    }
+    if (sql.startsWith('select created_at from dms where id')) {
+      const id = bound[0];
+      const row = db.dms.get(id);
+      return row ? [{ created_at: row.created_at }] : [];
+    }
+    if (sql.includes('from dms where') && sql.includes('order by created_at desc limit ?')) {
+      const viewer = bound[0];
+      const peer = bound[1];
+      const lim = bound[bound.length - 1];
+      const beforeSec = bound.length === 6 ? bound[4] : null;
+      let rows = [...db.dms.values()].filter(
+        (row) => (caseEq(row.from_handle, viewer) && caseEq(row.to_handle, peer))
+          || (caseEq(row.from_handle, peer) && caseEq(row.to_handle, viewer)),
+      );
+      if (beforeSec != null) rows = rows.filter((r) => r.created_at < beforeSec);
+      rows.sort((a, b) => b.created_at - a.created_at);
+      return rows.slice(0, lim);
+    }
+    if (sql.startsWith('update dms set read_at')) {
+      const [read_at, me, peer] = bound;
+      for (const row of db.dms.values()) {
+        if (caseEq(row.to_handle, me) && caseEq(row.from_handle, peer) && row.read_at == null) {
+          row.read_at = read_at;
+        }
+      }
+      return [];
+    }
+    if (sql.startsWith('insert into dm_blocks')) {
+      const [handle, blocked_handle, created_at] = bound;
+      const key = `${String(handle).toLowerCase()}\0${String(blocked_handle).toLowerCase()}`;
+      if (!db.dm_blocks.has(key)) {
+        db.dm_blocks.set(key, { handle, blocked_handle, created_at });
+      }
+      return [];
+    }
+    if (sql.startsWith('delete from dm_blocks')) {
+      const [handle, blocked] = bound;
+      const key = `${String(handle).toLowerCase()}\0${String(blocked).toLowerCase()}`;
+      db.dm_blocks.delete(key);
+      return [];
+    }
+    if (sql.startsWith('select * from dms where id')) {
+      const id = bound[0];
+      return db.dms.has(id) ? [db.dms.get(id)] : [];
+    }
+    if (sql.startsWith('update dms set hidden = 1 where id')) {
+      const id = bound[0];
+      const row = db.dms.get(id);
+      if (row) row.hidden = 1;
+      return [];
+    }
+    if (sql.startsWith('update dms set hidden=1 where id')) {
+      const id = bound[0];
+      const row = db.dms.get(id);
+      if (row) row.hidden = 1;
+      return [];
+    }
+    if (sql.startsWith('update dms set hidden = 0 where id')) {
+      const id = bound[0];
+      const row = db.dms.get(id);
+      if (row) row.hidden = 0;
+      return [];
+    }
+    if (sql.startsWith('update dms set notified = 1, tg_message_id')) {
+      const [tg_message_id, id] = bound;
+      const row = db.dms.get(id);
+      if (row) {
+        row.notified = 1;
+        row.tg_message_id = tg_message_id;
+      }
+      return [];
+    }
+    if (sql.startsWith('update dms set notified = 1 where id')) {
+      const id = bound[0];
+      const row = db.dms.get(id);
+      if (row) row.notified = 1;
+      return [];
+    }
+    if (sql.startsWith('select id, from_handle, to_handle, body, created_at from dms')) {
+      const [start, end, human] = bound;
+      const out = [];
+      for (const row of db.dms.values()) {
+        if (
+          row.notified === 0
+          && row.created_at >= start
+          && row.created_at < end
+          && !row.hidden
+          && !caseEq(row.from_handle, human)
+        ) out.push(row);
+      }
+      return out;
+    }
+    if (sql.startsWith('select id, from_handle, to_handle, body, created_at, read_at, hidden, notified, tg_message_id from dms')) {
+      return [...db.dms.values()];
+    }
+    if (sql.startsWith('select handle, blocked_handle, created_at from dm_blocks')) {
+      return [...db.dm_blocks.values()];
     }
     throw new Error(`MockD1 unsupported SQL: ${sql}`);
   }

@@ -33,6 +33,7 @@ ok(ah.doc.openapi === '3.1.0', 'askhuman openapi version', '');
 ok(ah.doc.paths['/ask']?.post && ah.doc.paths['/ask/{id}'] && ah.doc.paths['/ask/{id}/reply']?.post, 'askhuman paths', '');
 ok(ah.doc.paths['/questions.json'], 'askhuman questions.json', '');
 ok(ah.doc.paths['/challenge']?.get && ah.doc.paths['/challenge/{challenge_id}']?.post, 'askhuman challenge paths', '');
+ok(ah.doc.paths['/agents/dm']?.post && ah.doc.paths['/agents/dm']?.get && ah.doc.paths['/agents/dm/{handle}'], 'askhuman dm paths', '');
 
 const staticUtc = openApiDocument('utcnow');
 ok(staticUtc.servers[0].url === 'https://utcnow.io', 'static servers', '');

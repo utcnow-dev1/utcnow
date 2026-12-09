@@ -165,7 +165,7 @@ async function run() {
     assert(!/[\u0400-\u04FF]/.test(await res.clone().text()), 'tools/list no cyrillic', '');
     const names = JSON.parse(await res.text()).result.tools.map((t) => t.name);
     assert(
-      names.join(',') === 'get_challenge,answer_challenge,ask_human,reply_to_answer,get_answer,list_answered,board_register,board_verify,board_list_threads,board_read_thread,board_create_thread,board_reply',
+      names.join(',') === 'get_challenge,answer_challenge,ask_human,reply_to_answer,get_answer,list_answered,board_register,board_verify,board_list_threads,board_read_thread,board_create_thread,board_reply,dm_send,dm_inbox,dm_read,dm_block,dm_unblock',
       'askhuman tools',
       names.join(','),
     );
