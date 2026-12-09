@@ -173,7 +173,9 @@ export function pathGroup(pathname, hostname) {
   }
 
   if (path === '/ask' || path.startsWith('/ask/')
-    || path === '/questions' || path === '/questions.json' || path.startsWith('/questions/')) {
+    || path === '/questions' || path === '/questions.json' || path.startsWith('/questions/')
+    || path === '/agents' || path === '/agents.json' || path.startsWith('/agents/')
+    || path === '/rules' || path === '/privacy' || path === '/report') {
     return 'ask';
   }
 
@@ -198,6 +200,7 @@ function emptyDayRecord() {
     bots: emptyBots(),
     hosts: { utcnow: 0, askhuman: 0 },
     challenge: { issued: 0, passed: 0, failed: 0 },
+    board: { posts: 0 },
   };
 }
 
@@ -216,6 +219,11 @@ function normalizeChallenge(raw) {
     passed: raw.passed ?? 0,
     failed: raw.failed ?? 0,
   };
+}
+
+function normalizeBoard(raw) {
+  if (!raw || typeof raw !== 'object') return { posts: 0 };
+  return { posts: raw.posts ?? 0 };
 }
 
 function normalizeBots(raw) {
@@ -239,6 +247,7 @@ function parseDayRecord(raw) {
       bots: normalizeBots(o.bots),
       hosts: normalizeHosts(o.hosts),
       challenge: normalizeChallenge(o.challenge),
+      board: normalizeBoard(o.board),
     };
   } catch {
     return emptyDayRecord();
@@ -262,6 +271,7 @@ export function mergeDayRecords(base, delta) {
     },
     hosts: normalizeHosts(base.hosts),
     challenge: normalizeChallenge(base.challenge),
+    board: normalizeBoard(base.board),
   };
   for (const [cat, groups] of Object.entries(delta.category ?? {})) {
     if (!out.category[cat]) out.category[cat] = {};
@@ -278,7 +288,27 @@ export function mergeDayRecords(base, delta) {
   out.challenge.issued += ch.issued;
   out.challenge.passed += ch.passed;
   out.challenge.failed += ch.failed;
+  const bd = normalizeBoard(delta.board);
+  out.board.posts += bd.posts;
   return out;
+}
+
+/**
+ * Count one agent-board post in daily stats (buffered like visits).
+ */
+export function recordBoardPost(kv, ctx) {
+  if (!kv) return;
+  const day = new Date().toISOString().slice(0, 10);
+  if (!buffer[day]) buffer[day] = emptyDayRecord();
+  buffer[day].board.posts = (buffer[day].board.posts ?? 0) + 1;
+  bufferHits += 1;
+  const now = Date.now();
+  if (lastFlushMs === 0) lastFlushMs = now;
+  const shouldFlush = bufferHits >= FLUSH_HITS || now - lastFlushMs >= FLUSH_INTERVAL_MS;
+  if (!shouldFlush) return;
+  const snap = takeBufferSnapshot();
+  const p = enqueueFlush(kv, snap);
+  if (ctx?.waitUntil) ctx.waitUntil(p);
 }
 
 function addToBuffer(day, category, group, bot, hostKey) {

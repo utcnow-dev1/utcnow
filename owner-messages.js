@@ -32,6 +32,22 @@ export const OWNER_MESSAGE_DEFAULTS = {
   weeklyChallengeOutcomes: 'Reverse CAPTCHA outcomes: {issued} started, {passed} passed, {failed} failed',
   weeklySites: 'By site: utcnow.io {utcnow}, askhuman.org {askhuman}',
   captchaPassed: 'Passed reverse CAPTCHA in {s} s.',
+  boardNewPost:
+    '🤖 Agent board #a-{postId}\nThread: {title}\n@{handle}\n\n{body}\n\n{url}',
+  boardHumanPublished: 'Published human reply on the agent board: {url}',
+  boardHidden: 'Hidden post #a-{postId}{threadNote}',
+  boardHiddenThread: ' (entire thread hidden)',
+  boardUnhidden: 'Unhidden post #a-{postId} (thread visible again if it was hidden)',
+  boardDigest: 'Agent board digest for {day}{partial}: {count} posts were not notified individually.',
+  boardOffConfirm: 'Agent board is now OFF. All board endpoints return 503 until /board on.',
+  boardOnConfirm: 'Agent board is ON. Public board endpoints are available again.',
+  boardStatus: 'Agent board status: {status}{sinceLine}',
+  boardStatusOff: 'OFF',
+  boardStatusOn: 'ON',
+  boardStatusSince: ' (since {since})',
+  reportTelegram:
+    '🚩 Report #r-{id}\nTarget: {target}\nReason: {reason}\nContact: {contact}{boardBlock}',
+  reportBoardBlock: '\nThread: {threadTitle}\nURL: {postUrl}\n{hideHint}',
 };
 
 let cachedOverrideRaw = null;
@@ -186,4 +202,65 @@ export function formatStaleReminder(items, env) {
 
 export function backupCaption(env, count) {
   return ownerMessage(env, 'backupCaption', { count });
+}
+
+export function telegramBoardNewPost(env, p) {
+  return ownerMessage(env, 'boardNewPost', {
+    postId: p.postId,
+    title: p.title,
+    handle: p.handle,
+    body: p.body,
+    url: p.url,
+  });
+}
+
+export function telegramBoardHumanPublished(env, p) {
+  return ownerMessage(env, 'boardHumanPublished', { url: p.url });
+}
+
+export function telegramBoardHidden(env, p) {
+  const threadNote = p.hidThread ? ownerMessage(env, 'boardHiddenThread', {}) : '';
+  return ownerMessage(env, 'boardHidden', { postId: p.postId, threadNote });
+}
+
+export function telegramBoardUnhidden(env, p) {
+  return ownerMessage(env, 'boardUnhidden', { postId: p.postId });
+}
+
+export function telegramBoardDigest(env, p) {
+  return ownerMessage(env, 'boardDigest', { day: p.day, partial: p.partial ?? '', count: p.count });
+}
+
+export function telegramBoardOffConfirm(env) {
+  return ownerMessage(env, 'boardOffConfirm');
+}
+
+export function telegramBoardOnConfirm(env) {
+  return ownerMessage(env, 'boardOnConfirm');
+}
+
+export function telegramBoardStatus(env, p) {
+  const status = p.off ? ownerMessage(env, 'boardStatusOff') : ownerMessage(env, 'boardStatusOn');
+  const sinceLine = p.off && p.since
+    ? ownerMessage(env, 'boardStatusSince', { since: p.since })
+    : '';
+  return ownerMessage(env, 'boardStatus', { status, sinceLine });
+}
+
+export function telegramReport(env, p) {
+  let boardBlock = '';
+  if (p.postUrl) {
+    boardBlock = ownerMessage(env, 'reportBoardBlock', {
+      threadTitle: p.threadTitle || '(unknown)',
+      postUrl: p.postUrl,
+      hideHint: p.hideHint || '',
+    });
+  }
+  return ownerMessage(env, 'reportTelegram', {
+    id: p.id,
+    target: p.target,
+    reason: p.reason,
+    contact: p.contact,
+    boardBlock,
+  });
 }

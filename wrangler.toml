@@ -14,6 +14,11 @@ routes = [
 binding = "Q"
 id = "c45ff9923c224b27a153310eb73dfe68"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "askhuman-board"
+database_id = "29e63a00-feb8-4880-976f-35db81bdd42f"
+
 [triggers]
 crons = ["0 6 * * *"]
 

@@ -138,17 +138,34 @@ export function buildTelegramDocumentForm(chatId, filename, jsonText, caption) {
   return form;
 }
 
-export async function runMondayBackup(kv, env, sendTelegramDocument) {
+export async function runMondayBackup(kv, env, sendTelegramDocument, exportBoard) {
   const records = await exportQuestionRecords(kv);
-  if (!records.length) return { skipped: true, count: 0 };
   const date = new Date().toISOString().slice(0, 10);
+  let boardData = null;
+  if (exportBoard && env.DB) {
+    try {
+      boardData = await exportBoard(env.DB);
+    } catch {
+      boardData = null;
+    }
+  }
+  if (!records.length && !boardData) return { skipped: true, count: 0 };
+
   const filename = `askhuman-backup-${date}.json`;
   const body = JSON.stringify(records, null, 2);
   const caption = backupCaption(env, records.length);
   if (sendTelegramDocument && env.TG_TOKEN && env.TG_CHAT) {
-    await sendTelegramDocument(env, filename, body, caption);
+    if (records.length) {
+      await sendTelegramDocument(env, filename, body, caption);
+    }
+    if (boardData) {
+      const boardFilename = `askhuman-board-backup-${date}.json`;
+      const boardBody = JSON.stringify(boardData, null, 2);
+      const boardCaption = `Agent board backup (${date}).`;
+      await sendTelegramDocument(env, boardFilename, boardBody, boardCaption);
+    }
   }
-  return { skipped: false, count: records.length, filename, body, caption };
+  return { skipped: false, count: records.length, filename, body, caption, boardIncluded: !!boardData };
 }
 
 /**
@@ -159,6 +176,8 @@ export async function runScheduledJob(kv, env, deps, now = new Date()) {
     sendTelegram,
     sendTelegramDocument,
     runWeeklySummary: weekly = runWeeklySummary,
+    runBoardDigest,
+    exportBoard,
   } = deps;
   const isMonday = now.getUTCDay() === 1;
 
@@ -175,10 +194,14 @@ export async function runScheduledJob(kv, env, deps, now = new Date()) {
     });
   }
 
+  if (runBoardDigest) {
+    await runBoardDigest(env.DB, kv, env, sendTelegram, now);
+  }
+
   let weeklyText;
   if (isMonday) {
     weeklyText = await weekly(kv, env, sendTelegram);
-    await runMondayBackup(kv, env, sendTelegramDocument);
+    await runMondayBackup(kv, env, sendTelegramDocument, exportBoard);
   }
 
   return { isMonday, reminderText, weeklyText, staleCount: stale.length };

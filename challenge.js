@@ -1,4 +1,5 @@
 import { generateRound, normalizeAnswer as normGen } from './challenge-gen.js';
+import { ipRateKvKey, IP_RATE_TTL_SEC } from './ip-rate.js';
 
 export const CHALLENGE_TOTAL_MS = 60_000;
 export const CHALLENGE_ROUNDS = 3;
@@ -148,21 +149,15 @@ export async function rebuildRoundContent(secret, payload) {
   return generateRound(seed);
 }
 
-export async function challengeRateKey(request, day) {
-  const ip = request.headers.get('CF-Connecting-IP') ?? '';
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${ip}${day}challenge`));
-  return `rc:ip:${bytesToHex(buf).slice(0, 16)}`;
-}
-
-export async function checkChallengeIssueLimit(kv, request, day) {
-  const key = await challengeRateKey(request, day);
+export async function checkChallengeIssueLimit(env, kv, request, day) {
+  const key = await ipRateKvKey(env, request, day, 'challenge', 'rc:ip');
   const n = parseInt((await kv.get(key)) ?? '0', 10);
   if (n >= CHALLENGE_ISSUE_MAX_PER_DAY) return false;
   return { key, n };
 }
 
 export async function bumpChallengeIssue(kv, rl) {
-  await kv.put(rl.key, String(rl.n + 1), { expirationTtl: 86400 });
+  await kv.put(rl.key, String(rl.n + 1), { expirationTtl: IP_RATE_TTL_SEC });
 }
 
 export async function recordChallengeStats(kv, field) {
