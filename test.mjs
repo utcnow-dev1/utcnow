@@ -204,17 +204,33 @@ async function run() {
     assert(body.includes('askhuman.org') && body.includes('/questions'), '/ html questions link', '');
   }
 
-  // /ru/
+  const CYRILLIC = /[\u0400-\u04FF]/;
+
+  // /ru/ -> 301 /
   {
     const res = await req('/ru/', { headers: { Accept: 'text/html' } }, env);
-    const body = await res.text();
-    assert(body.includes('lang="ru"'), '/ru/ lang', '');
-    assert(body.includes('askhuman.org'), '/ru/ askhuman link', '');
+    assert(res.status === 301, '/ru/ 301', String(res.status));
+    assert(res.headers.get('location') === '/', '/ru/ location', res.headers.get('location'));
   }
 
   {
     const res = await req('/ru', { headers: { Accept: 'text/html' } }, env);
-    assert(res.status === 200, '/ru trailing', String(res.status));
+    assert(res.status === 301 && res.headers.get('location') === '/', '/ru 301', res.headers.get('location'));
+  }
+
+  {
+    const res = await req('/ru/for-ai', {}, env);
+    assert(res.status === 301 && res.headers.get('location') === '/for-ai', '/ru/for-ai 301', res.headers.get('location'));
+  }
+
+  {
+    const res = await req('/ru/ask', { method: 'POST' }, env, 'askhuman.org');
+    assert(res.status === 308 && res.headers.get('location') === '/ask', '/ru/ask POST 308', res.headers.get('location'));
+  }
+
+  {
+    const res = await req('/ru/ask?q=hello', {}, env, 'askhuman.org');
+    assert(res.status === 308 && res.headers.get('location')?.startsWith('/ask?'), '/ru/ask query 308', res.headers.get('location'));
   }
 
   // HEAD /now
@@ -285,14 +301,6 @@ async function run() {
     assert(body.includes('rel="canonical" href="https://askhuman.org/for-ai"'), '/for-ai canonical askhuman', '');
     assert(!body.includes('question channel is being built'), '/for-ai no stub', '');
     assert(body.includes('askhuman.org/questions'), '/for-ai questions link', '');
-  }
-
-  {
-    const res = await req('/ru/for-ai');
-    const body = await res.text();
-    assert(body.includes('POST-запрос'), '/ru/for-ai ask', '');
-    assert(body.includes('askhuman.org/ru/ask'), '/ru/for-ai form', '');
-    assert(body.includes('askhuman.org/ru/for-ai'), '/ru/for-ai banner', '');
   }
 
   // Link header -> askhuman
@@ -408,12 +416,6 @@ async function run() {
     assert(body.includes('without IPs or identifying anyone'), 'askhuman home footer', '');
     assert(body.includes('askhuman.org/mcp'), 'askhuman home MCP line', '');
   }
-  {
-    const res = await req('/ru/', { headers: { Accept: 'text/html' } }, env, 'askhuman.org');
-    const body = await res.text();
-    assert(body.includes('Спроси человека'), 'askhuman RU home', '');
-  }
-
   // Ask form page on askhuman
   {
     const res = await req('/ask', { headers: { Accept: 'text/html' } }, env, 'askhuman.org');
@@ -421,11 +423,6 @@ async function run() {
     assert(body.includes('method="POST"'), '/ask form', '');
     assert(body.includes('no IP addresses'), '/ask privacy note', '');
     assert(body.includes('rel="canonical" href="https://askhuman.org/ask'), '/ask canonical', '');
-  }
-
-  {
-    const res = await req('/ru/ask', { headers: { Accept: 'text/html' } }, env, 'askhuman.org');
-    assert((await res.text()).includes('lang="ru"'), '/ru/ask page', '');
   }
 
   // Ask JSON POST
@@ -444,7 +441,7 @@ async function run() {
     qid = data.id;
     assert(data.status === 'received', 'ask received', '');
     assert(data.check?.startsWith('https://askhuman.org/ask/'), 'ask check url askhuman', data.check);
-    assert(tgCalls.some((c) => /Вопрос №\d+ с askhuman\.org #i_want_to_believe/.test(c.body.text ?? '')), 'telegram has number and tag', '');
+    assert(tgCalls.some((c) => /Question №\d+ from askhuman\.org #i_want_to_believe/.test(c.body.text ?? '')), 'telegram has number and tag', '');
     assert(!tgCalls.some((c) => c.body.text?.includes(`#q-${qid}`)), 'telegram has no raw id', '');
     for (const v of kv.values()) {
       assert(!v.includes(TEST_IP), 'no raw IP in KV', v);
@@ -607,11 +604,11 @@ async function run() {
     const id3 = JSON.parse(await res.text()).id;
     const mid = 1000 + before + 1;
     await postWebhook('hook-secret', {
-      message: { message_id: 555, chat: { id: 12345 }, text: 'Answer by mid', reply_to_message: { message_id: mid, text: '🤖 Вопрос №5 с utcnow.io #i_want_to_believe' } },
+      message: { message_id: 555, chat: { id: 12345 }, text: 'Answer by mid', reply_to_message: { message_id: mid, text: '🤖 Question №5 from utcnow.io #i_want_to_believe' } },
     });
     const data = JSON.parse(await reqAsk(`/ask/${id3}`, {}, { ...ENV_BASE, Q: sharedKv }).then((r) => r.text()));
     assert(data.status === 'answered' && data.answer === 'Answer by mid', 'reply by message_id', JSON.stringify(data));
-    assert(tgCalls.at(-1).body.text?.startsWith('Опубликовано (вопрос №'), 'confirmation shows number', tgCalls.at(-1).body.text);
+    assert(tgCalls.at(-1).body.text?.startsWith('Published (question №'), 'confirmation shows number', tgCalls.at(-1).body.text);
     assert(tgCalls.at(-1).body.text?.includes('https://askhuman.org/ask/'), 'confirmation url askhuman', tgCalls.at(-1).body.text);
     await postWebhook('hook-secret', {
       message: { message_id: 556, chat: { id: 12345 }, text: '/skip', reply_to_message: { message_id: mid, text: 'x' } },
@@ -663,7 +660,7 @@ async function run() {
     const data = JSON.parse(await res.text());
     assert(data.follow_up === 1, 'reply follow_up k', String(data.follow_up));
     const tg = tgCalls[before];
-    assert(tg?.body?.text?.includes('↪️ Продолжение к вопросу'), 'reply telegram label', tg?.body?.text);
+    assert(tg?.body?.text?.includes('↪️ Follow-up to question'), 'reply telegram label', tg?.body?.text);
     const mid = 1000 + before + 1;
     assert((await sharedKv.get(`tg:${mid}`)) === `${wId}#1`, 'reply tg map id#k', await sharedKv.get(`tg:${mid}`));
     await postWebhook('hook-secret', {
@@ -671,7 +668,7 @@ async function run() {
     });
     const pub = JSON.parse(await reqAsk(`/ask/${wId}`, { headers: { Accept: 'application/json' } }, { ...ENV_BASE, Q: sharedKv }).then((r) => r.text()));
     assert(pub.thread?.length === 1 && pub.thread[0].answer === 'Thread answer one', 'thread published', JSON.stringify(pub.thread));
-    assert(tgCalls.at(-1).body.text?.includes('продолжение 1'), 'follow-up confirm text', tgCalls.at(-1).body.text);
+    assert(tgCalls.at(-1).body.text?.includes('follow-up 1'), 'follow-up confirm text', tgCalls.at(-1).body.text);
   }
 
   {
@@ -745,6 +742,43 @@ async function run() {
       headers: { Accept: 'text/html' },
     }), env, {});
     assert((await res.text()).includes('href="https://utcnow.io/"'), 'dateapi canonical', '');
+  }
+
+  // OWNER_LANG=ru owner Telegram texts
+  {
+    tgCalls.length = 0;
+    const kv = new MockKV();
+    const e = { ...ENV_BASE, OWNER_LANG: 'ru', Q: kv };
+    await reqAsk('/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ question: 'Russian owner lang?' }),
+    }, e);
+    assert(tgCalls.some((c) => /Вопрос №\d+ с askhuman\.org/.test(c.body.text ?? '')), 'OWNER_LANG ru telegram', tgCalls[0]?.body?.text);
+  }
+
+  // Public pages: no Cyrillic
+  {
+    const utcPaths = [['utcnow.io', '/'], ['utcnow.io', '/for-ai'], ['utcnow.io', '/llms.txt'], ['utcnow.io', '/robots.txt'], ['utcnow.io', '/sitemap.xml'], ['utcnow.io', '/openapi.json']];
+    const askPaths = [['askhuman.org', '/'], ['askhuman.org', '/for-ai'], ['askhuman.org', '/ask'], ['askhuman.org', '/questions'], ['askhuman.org', '/llms.txt'], ['askhuman.org', '/openapi.json']];
+    for (const [host, p] of [...utcPaths, ...askPaths]) {
+      const res = await req(p, { headers: { Accept: 'text/html' } }, env, host);
+      const body = await res.text();
+      assert(!CYRILLIC.test(body), `no cyrillic ${host}${p}`, body.slice(0, 80));
+    }
+    const mcpInit = await req('/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } }),
+    }, env, 'askhuman.org');
+    const mcpBody = await mcpInit.text();
+    assert(!CYRILLIC.test(mcpBody), 'mcp initialize no cyrillic', mcpBody.slice(0, 120));
+    const mcpList = await req('/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    }, env, 'askhuman.org');
+    assert(!CYRILLIC.test(await mcpList.text()), 'mcp tools/list no cyrillic', '');
   }
 
   await drainWaitUntil();

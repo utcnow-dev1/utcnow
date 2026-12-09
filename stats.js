@@ -1,3 +1,5 @@
+import { ownerLang } from './owner-messages.js';
+
 const STATS_PREFIX = 'st:';
 const STATS_TTL = 120 * 86400;
 const FLUSH_INTERVAL_MS = 30_000;
@@ -144,13 +146,12 @@ export function pathGroup(pathname, hostname) {
     return null;
   }
 
-  if (site === 'askhuman' && (path === '/' || path === '/ru')) {
+  if (site === 'askhuman' && path === '/') {
     return 'ask';
   }
 
   if (
     path === '/'
-    || path === '/ru'
     || path === '/now'
     || path.startsWith('/now/')
     || path === '/api/now'
@@ -167,7 +168,7 @@ export function pathGroup(pathname, hostname) {
     return 'compat';
   }
 
-  if (path === '/for-ai' || path === '/ru/for-ai' || path === '/llms.txt') {
+  if (path === '/for-ai' || path === '/llms.txt') {
     return 'for_ai';
   }
 
@@ -369,19 +370,21 @@ export function formatBotList(bots, categories) {
   return ` (${top})`;
 }
 
-function formatDateRu(isoDate) {
+function formatDateShort(isoDate, lang) {
   const [y, m, d] = isoDate.split('-');
-  return `${d}.${m}`;
+  if (lang === 'ru') return `${d}.${m}`;
+  return `${m}/${d}`;
 }
 
 /**
  * @param {string[]} dayKeys ISO dates YYYY-MM-DD, sorted
+ * @param {'en'|'ru'} [lang]
  */
-export function formatWeeklySummary(dayKeys, mergedDays) {
+export function formatWeeklySummary(dayKeys, mergedDays, lang = 'en') {
   const { totals, groups, bots } = sumCategoryTotals(mergedDays);
 
-  const from = formatDateRu(dayKeys[0]);
-  const to = formatDateRu(dayKeys[dayKeys.length - 1]);
+  const from = formatDateShort(dayKeys[0], lang);
+  const to = formatDateShort(dayKeys[dayKeys.length - 1], lang);
 
   let hostUtcnow = 0;
   let hostAskhuman = 0;
@@ -391,15 +394,29 @@ export function formatWeeklySummary(dayKeys, mergedDays) {
     hostAskhuman += h.askhuman;
   }
 
+  if (lang === 'ru') {
+    const lines = [
+      `utcnow.io + askhuman.org за неделю (${from}–${to}):`,
+      `ИИ-краулеры: ${totals.ai_crawler}${formatBotList(bots.ai_crawler)}`,
+      `ИИ-ассистенты по запросу людей: ${totals.ai_assistant}${formatBotList(bots.ai_assistant)}`,
+      `Поисковики: ${totals.search_bot}`,
+      `Скрипты: ${totals.script}`,
+      `Люди: ${totals.human}`,
+      `По разделам: API ${groups.api}, совместимость worldtimeapi ${groups.compat}, «Для ИИ» ${groups.for_ai}, вопросы ${groups.ask}${groups.other ? `, прочее ${groups.other}` : ''}`,
+      `По сайтам: utcnow.io ${hostUtcnow}, askhuman.org ${hostAskhuman}`,
+    ];
+    return lines.join('\n');
+  }
+
   const lines = [
-    `utcnow.io + askhuman.org за неделю (${from}–${to}):`,
-    `ИИ-краулеры: ${totals.ai_crawler}${formatBotList(bots.ai_crawler)}`,
-    `ИИ-ассистенты по запросу людей: ${totals.ai_assistant}${formatBotList(bots.ai_assistant)}`,
-    `Поисковики: ${totals.search_bot}`,
-    `Скрипты: ${totals.script}`,
-    `Люди: ${totals.human}`,
-    `По разделам: API ${groups.api}, совместимость worldtimeapi ${groups.compat}, «Для ИИ» ${groups.for_ai}, вопросы ${groups.ask}${groups.other ? `, прочее ${groups.other}` : ''}`,
-    `По сайтам: utcnow.io ${hostUtcnow}, askhuman.org ${hostAskhuman}`,
+    `utcnow.io + askhuman.org for the week (${from}–${to}):`,
+    `AI crawlers: ${totals.ai_crawler}${formatBotList(bots.ai_crawler)}`,
+    `AI assistants (human-initiated): ${totals.ai_assistant}${formatBotList(bots.ai_assistant)}`,
+    `Search bots: ${totals.search_bot}`,
+    `Scripts: ${totals.script}`,
+    `Humans: ${totals.human}`,
+    `By section: API ${groups.api}, worldtimeapi compat ${groups.compat}, For AI ${groups.for_ai}, questions ${groups.ask}${groups.other ? `, other ${groups.other}` : ''}`,
+    `By site: utcnow.io ${hostUtcnow}, askhuman.org ${hostAskhuman}`,
   ];
   return lines.join('\n');
 }
@@ -423,7 +440,7 @@ export async function runWeeklySummary(kv, env, sendTelegram) {
   const today = new Date().toISOString().slice(0, 10);
   await flushStatsBuffer(kv);
   const { keys, merged } = await loadWeekStats(kv, today);
-  const text = formatWeeklySummary(keys, merged);
+  const text = formatWeeklySummary(keys, merged, ownerLang(env));
   if (sendTelegram && env.TG_TOKEN && env.TG_CHAT) {
     await sendTelegram(env, {
       chat_id: env.TG_CHAT,

@@ -130,13 +130,31 @@ const summary = formatWeeklySummary(
     },
   ],
 );
-ok(summary.includes('utcnow.io + askhuman.org за неделю (01.12–07.12)'), 'summary header', summary);
-ok(summary.includes('По сайтам: utcnow.io'), 'summary hosts line', summary);
-ok(summary.includes('ИИ-краулеры: 12 (GPTBot 12, ClaudeBot 5)'), 'summary crawlers', summary);
-ok(summary.includes('ИИ-ассистенты по запросу людей: 3 (ChatGPT-User 3)'), 'summary assistants', summary);
+ok(summary.includes('utcnow.io + askhuman.org for the week (12/01–12/07)'), 'summary header en', summary);
+ok(summary.includes('By site: utcnow.io'), 'summary hosts line en', summary);
+ok(summary.includes('AI crawlers: 12 (GPTBot 12, ClaudeBot 5)'), 'summary crawlers en', summary);
 ok(summary.includes('API 20'), 'summary api total', summary);
-ok(summary.includes('совместимость worldtimeapi 4'), 'summary compat', summary);
-ok(summary.includes('«Для ИИ» 2'), 'summary for_ai', summary);
+ok(summary.includes('worldtimeapi compat 4'), 'summary compat en', summary);
+ok(summary.includes('For AI 2'), 'summary for_ai en', summary);
+
+const summaryRu = formatWeeklySummary(
+  ['2025-12-01', '2025-12-07'],
+  [
+    {
+      category: {
+        ai_crawler: { api: 12 },
+        ai_assistant: { api: 3 },
+        search_bot: { api: 5 },
+        script: { compat: 4 },
+        human: { for_ai: 2 },
+      },
+      bots: { ai_crawler: { GPTBot: 12, ClaudeBot: 5 }, ai_assistant: { 'ChatGPT-User': 3 } },
+    },
+  ],
+  'ru',
+);
+ok(summaryRu.includes('utcnow.io + askhuman.org за неделю (01.12–07.12)'), 'summary header ru', summaryRu);
+ok(summaryRu.includes('ИИ-краулеры: 12'), 'summary crawlers ru', summaryRu);
 
 const totals = sumCategoryTotals([parsed]);
 ok(totals.totals.ai_crawler === 1, 'sum totals', '');

@@ -1,4 +1,7 @@
 import { flushStatsBuffer, runWeeklySummary } from './stats.js';
+import { backupCaption, formatStaleReminder, ownerLang } from './owner-messages.js';
+
+export { formatStaleReminder };
 
 const PENDING_KEY = 'pending';
 const STALE_MS = 3 * 86400000;
@@ -102,18 +105,6 @@ export function stalePendingItems(list, nowMs = Date.now()) {
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-/**
- * @param {Array<{n:number,days:number,k?:number|null}>} items
- */
-export function formatStaleReminder(items) {
-  if (!items.length) return null;
-  const parts = items.slice(0, REMINDER_MAX).map((x) => {
-    const suffix = x.k != null ? ', продолжение' : '';
-    return `№${x.n} (${x.days} дн.${suffix})`;
-  });
-  return `⏳ Без ответа больше 3 дней: ${parts.join(', ')}\nОтветь реплаем на исходное сообщение или /skip.`;
-}
-
 export async function exportQuestionRecords(kv) {
   const records = [];
   let cursor;
@@ -153,7 +144,7 @@ export async function runMondayBackup(kv, env, sendTelegramDocument) {
   const date = new Date().toISOString().slice(0, 10);
   const filename = `askhuman-backup-${date}.json`;
   const body = JSON.stringify(records, null, 2);
-  const caption = `Резервная копия вопросов и ответов: ${records.length} шт.`;
+  const caption = backupCaption(env, records.length);
   if (sendTelegramDocument && env.TG_TOKEN && env.TG_CHAT) {
     await sendTelegramDocument(env, filename, body, caption);
   }
@@ -175,7 +166,7 @@ export async function runScheduledJob(kv, env, deps, now = new Date()) {
 
   const pending = await pendingLoad(kv);
   const stale = stalePendingItems(pending, now.getTime());
-  const reminderText = formatStaleReminder(stale);
+  const reminderText = formatStaleReminder(stale, ownerLang(env));
   if (reminderText && sendTelegram && env.TG_TOKEN && env.TG_CHAT) {
     await sendTelegram(env, {
       chat_id: env.TG_CHAT,

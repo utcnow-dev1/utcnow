@@ -1,5 +1,5 @@
-// Адреса и формат ответов worldtimeapi.org: /api/timezone, /api/timezone/<Area>[/<Location>[/<Region>]], /api/ip, суффикс .txt.
-// Возвращает { status, body, type } или null, если путь не относится к совместимому API.
+// worldtimeapi.org-compatible paths: /api/timezone, /api/timezone/<Area>[/<Location>[/<Region>]], /api/ip, and .txt suffix.
+// Returns { status, body, type } or null if the path is not part of the compat API.
 
 const fmtCache = new Map();
 

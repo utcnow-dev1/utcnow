@@ -159,6 +159,7 @@ async function run() {
 
   {
     const res = await mcpPost('askhuman.org', { jsonrpc: '2.0', id: 4, method: 'tools/list' }, env);
+    assert(!/[\u0400-\u04FF]/.test(await res.clone().text()), 'tools/list no cyrillic', '');
     const names = JSON.parse(await res.text()).result.tools.map((t) => t.name);
     assert(names.join(',') === 'ask_human,reply_to_answer,get_answer,list_answered', 'askhuman tools', names.join(','));
   }
@@ -188,7 +189,7 @@ async function run() {
     const outer = JSON.parse(await res.text());
     const inner = outer.result.content[0].text;
     assert(inner.includes('url: https://askhuman.org/ask/'), 'ask_human url', inner);
-    assert(tgCalls.some((p) => p.text?.includes('(через MCP)')), 'telegram MCP tag', tgCalls[0]?.text);
+    assert(tgCalls.some((p) => p.text?.includes('(via MCP)')), 'telegram MCP tag en', tgCalls[0]?.text);
     assert(tgCalls.some((p) => p.text?.includes('askhuman.org')), 'telegram host', '');
   }
 
@@ -236,7 +237,7 @@ async function run() {
     }, replyEnv);
     const text = JSON.parse(await res.text()).result.content[0].text;
     assert(text.includes('follow_up: 1'), 'reply_to_answer mcp', text);
-    assert(tgCalls.some((p) => p.text?.includes('Продолжение')), 'reply_to_answer telegram', '');
+    assert(tgCalls.some((p) => p.text?.includes('Follow-up to question')), 'reply_to_answer telegram en', '');
   }
 
   {
