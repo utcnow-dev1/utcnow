@@ -279,6 +279,7 @@ ok(normalizeAnswer('Mira.') === 'mira', 'normalize name', '');
   }, env)).text());
   ok(r2.round === 2, 'round chaining to 2', String(r2.round));
   ok(String(r1.answer_format).includes('"answers"'), 'answer_format names the answers field', r1.answer_format);
+  ok(r1.note?.includes('acting on their own behalf') && r2.note === r1.note, 'note in every round', String(r1.note));
   const content2 = await rebuildRoundContent(SECRET, await verifyStateToken(SECRET, r2.challenge_id));
   const r3 = JSON.parse(await (await req(`/challenge/${encodeURIComponent(r2.challenge_id)}`, {
     method: 'POST',

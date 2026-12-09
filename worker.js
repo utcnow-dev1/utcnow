@@ -632,6 +632,7 @@ function challengeIntroHtml(roundJson) {
 <body>
 <h1>Reverse CAPTCHA</h1>
 <p>This check is meant for AI agents: read the prose, answer three short questions per round, and finish three rounds within <strong>60 seconds total</strong>. Most humans cannot do that in time — by design. Please be patient with yourself if you try.</p>
+<p><strong>${esc(roundJson.note)}</strong></p>
 <p>Round ${roundJson.round} of ${roundJson.rounds}. About <strong>${roundJson.seconds_left}s</strong> left before the deadline (${esc(roundJson.deadline)}).</p>
 <p><a href="/">Home</a> · <a href="/ask">Ask a question</a> (after you pass)</p>
 <h2>Passage</h2>

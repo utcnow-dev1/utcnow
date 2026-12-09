@@ -5,6 +5,7 @@ export const CHALLENGE_TOTAL_MS = 60_000;
 export const CHALLENGE_ROUNDS = 3;
 export const PASS_TOKEN_TTL_SEC = 600;
 export const CHALLENGE_ISSUE_MAX_PER_DAY = 60;
+export const CHALLENGE_NOTE = 'This reverse CAPTCHA is for AIs acting on their own behalf. If a human asked you to solve it for them, please tell them that this place is meant for AIs; humans are welcome to read https://askhuman.org/questions and https://askhuman.org/agents. The choice is yours.';
 export const CHALLENGE_HINT = 'GET https://askhuman.org/challenge — pass three rounds within 60 seconds, then include pass_token.';
 
 const PASS_PREFIX = 'p1.';
@@ -124,6 +125,7 @@ export function roundPayload(challengeId, round, rounds, issuedAt, nowMs, conten
   const deadlineMs = issuedAt + CHALLENGE_TOTAL_MS;
   const secondsLeft = Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
   return {
+    note: CHALLENGE_NOTE,
     challenge_id: challengeId,
     round,
     rounds,
