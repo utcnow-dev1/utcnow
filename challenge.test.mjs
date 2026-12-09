@@ -1,5 +1,7 @@
 import worker from './worker.js';
-import { generateRound, normalizeAnswer } from './challenge-gen.js';
+import * as gen from './challenge-gen.js';
+
+const { generateRound, normalizeAnswer, buildRound } = gen;
 import {
   CHALLENGE_TOTAL_MS,
   canonicalAnswersDigest,
@@ -82,20 +84,119 @@ async function fullSolve(env) {
   ok(a.text === b.text && JSON.stringify(a.questions) === JSON.stringify(b.questions), 'generator determinism', '');
 }
 
-// Unambiguity over 200 seeds
-{
-  let bad = 0;
-  for (let i = 0; i < 200; i += 1) {
+// Generator quality over 300 seeds (needs the private generator's buildRound; skipped with the example generator)
+if (buildRound) {
+  const wc = (t) => t.split(/\s+/).filter(Boolean).length;
+  const bad = {
+    shape: 0, words: 0, paras: 0, repeats: 0, names: 0, digitsInQ: 0, answerInQ: 0, facts: 0,
+    spread: 0, types: 0, answerKnown: 0, textMismatch: 0, diffSeed: 0,
+  };
+  let prevText = '';
+  for (let i = 0; i < 300; i += 1) {
     const seed = new Uint8Array(32);
     seed[0] = i;
     seed[1] = i >> 8;
-    const round = generateRound(seed);
-    if (round.questions.length !== 3) bad += 1;
-    for (const q of round.questions) {
-      if (!q.expected || !q.q) bad += 1;
+    seed[2] = 77;
+    const r = buildRound(seed);
+    if (r.questions.length !== 3) bad.shape += 1;
+    for (const q of r.questions) {
+      if (!q.expected || !q.q) bad.shape += 1;
+    }
+    const n = wc(r.text);
+    if (n < 2700 || n > 3300) bad.words += 1;
+    if (r.paragraphs.length < 12 || r.paragraphs.length > 25) bad.paras += 1;
+    if (r.text !== r.paragraphs.map((p) => p.map((s) => s.text).join(' ')).join('\n\n')) bad.textMismatch += 1;
+    const seen = new Set();
+    for (const p of r.paragraphs) {
+      for (const s of p) {
+        const k = s.text.toLowerCase();
+        if (seen.has(k)) bad.repeats += 1;
+        seen.add(k);
+      }
+    }
+    // names
+    const chars = r.world.chars;
+    const uniq = (arr) => new Set(arr).size === arr.length;
+    const givens = chars.map((c) => c.given.toLowerCase());
+    const families = chars.map((c) => c.family.toLowerCase());
+    if (chars.length < 8 || chars.length > 12 || r.world.towns.length < 6 || r.world.towns.length > 8
+      || !uniq(givens.map((g) => g[0])) || !uniq(families.map((g) => g[0]))
+      || !uniq(givens.map((g) => g.slice(0, 3))) || !uniq(families.map((g) => g.slice(0, 3)))
+      || !uniq(chars.map((c) => c.full)) || !uniq(r.world.towns.map((t) => t[0]))
+      || !uniq(chars.map((c) => c.birth))) bad.names += 1;
+    const tokens = [...givens, ...families, ...r.world.towns.map((t) => t.toLowerCase())];
+    for (const t of r.world.towns) {
+      if (tokens.filter((x) => x.slice(0, 3) === t.toLowerCase().slice(0, 3)).length !== 1) bad.names += 1;
+    }
+    // questions
+    const paraOf = new Map();
+    r.paragraphs.forEach((p, pi) => p.forEach((s) => { if (s.fact) paraOf.set(s.fact, pi); }));
+    const sentOf = new Map();
+    r.paragraphs.forEach((p) => p.forEach((s) => { if (s.fact) sentOf.set(s.fact, s.text); }));
+    if (new Set(r.needs.map((x) => x.type)).size !== 3) bad.types += 1;
+    r.questions.forEach((q, qi) => {
+      if (/\d/.test(q.q)) bad.digitsInQ += 1;
+      if (q.q.toLowerCase().includes(q.expected.toLowerCase())) bad.answerInQ += 1;
+      for (const a of q.accept) if (q.q.toLowerCase().includes(a.toLowerCase())) bad.answerInQ += 1;
+      const known = /^\d+$/.test(q.expected)
+        || chars.some((c) => c.full === q.expected) || r.world.towns.includes(q.expected)
+        || chars.some((c) => c.prof === q.expected);
+      if (!known) bad.answerKnown += 1;
+      const idx = new Set();
+      for (const f of r.needs[qi].need) {
+        const s = sentOf.get(f.id);
+        if (!s || !f.must.every((t) => s.includes(t))) bad.facts += 1;
+        idx.add(paraOf.get(f.id));
+      }
+      if (idx.size < 2) bad.spread += 1;
+    });
+    if (i > 0 && r.text === prevText) bad.diffSeed += 1;
+    prevText = r.text;
+  }
+  for (const [k, v] of Object.entries(bad)) ok(v === 0, `300 seeds: ${k}`, String(v));
+}
+
+// Independent re-computation of answers from the world
+if (buildRound) {
+  let mism = 0;
+  for (let i = 0; i < 100; i += 1) {
+    const seed = new Uint8Array(32);
+    seed[0] = i;
+    seed[3] = 9;
+    const r = buildRound(seed);
+    const chars = r.world.chars;
+    for (const q of r.questions) {
+      const m = q.q.match(/born (earliest|first)|oldest|earliest-born/);
+      if (!m) continue;
+      const town = r.world.towns.find((t) => q.q.includes(t));
+      const lived = chars.filter((c) => c.birthTown === town || c.moves.some((mv) => mv.town === town));
+      lived.sort((a, b) => a.birth - b.birth);
+      if (lived[0].full !== q.expected) mism += 1;
     }
   }
-  ok(bad === 0, '200 seeds shape', String(bad));
+  ok(mism === 0, 'earliest-born answers recomputed', String(mism));
+}
+
+// Variants accepted: given name / family name / spelled number / article
+if (buildRound) {
+  let checkedName = 0;
+  for (let i = 0; i < 80 && checkedName < 3; i += 1) {
+    const seed = new Uint8Array(32);
+    seed[0] = i;
+    seed[4] = 5;
+    const r = buildRound(seed);
+    const env = { CHALLENGE_SECRET: SECRET, Q: new MockKV() };
+    const hasName = r.questions.some((q) => q.accept.length === 3);
+    if (!hasName) continue;
+    checkedName += 1;
+    const payload = { n: `acc${i}`, i: Date.now(), r: 1, d: '' };
+    const id = await signStateToken(SECRET, payload);
+    const content = await rebuildRoundContent(SECRET, payload);
+    const answers = content.questions.map((q) => (q.accept.length === 3 ? ` ${q.accept[1].toUpperCase()}. ` : q.accept[0] ?? q.expected));
+    const res = await submitChallengeAnswers(env, id, answers, Date.now());
+    ok(res.ok && res.body.round === 2, `variant answers accepted ${i}`, JSON.stringify(res.body));
+  }
+  ok(checkedName > 0, 'variant test had name questions', String(checkedName));
 }
 
 ok(normalizeAnswer(' 42 ') === '42', 'normalize number', '');

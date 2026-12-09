@@ -1116,28 +1116,29 @@ a{color:#06c}code,pre{background:#f4f4f4;padding:.1em .35em;border-radius:3px;fo
 pre{padding:.75rem;overflow:auto}h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:1.25rem}
 .time{font-size:1.05rem;margin:.75rem 0 1.25rem;padding:.5rem .75rem;background:#f0f7ff;border-radius:4px}`;
 
-function docsHtml(date) {
-  const title = 'utcnow.io — UTC time API';
+function docsHtml(date, host = 'utcnow.io') {
+  const title = `${host} — UTC time API`;
+  const mirrorNote = host === 'utcnow.io' ? '' : `\n<p><small>Mirror of <a href="${CANONICAL_UTCNOW}/">utcnow.io</a>: same service, same API.</small></p>`;
   const desc = 'Free current date and time API. No key. worldtimeapi.org-compatible.';
   const pageUrl = `${CANONICAL_UTCNOW}/`;
   const live = `Current UTC time: ${liveUtcLine(date, true)}`;
   const examples = `
 <h2>Endpoints</h2>
-<p><code>curl -s https://utcnow.io/</code> — UTC ISO plain text</p>
-<p><code>curl -s https://utcnow.io/now</code> — JSON (default UTC)</p>
-<p><code>curl -s 'https://utcnow.io/now?tz=Europe/Moscow'</code></p>
-<p><code>curl -s https://utcnow.io/now/Europe/Moscow</code></p>
-<p><code>curl -s https://utcnow.io/api/now</code> — same as /now</p>
-<p><strong>worldtimeapi.org-compatible:</strong> <code>curl -s https://utcnow.io/api/timezone/Europe/Moscow</code>, <code>/api/timezone</code>, <code>/api/ip</code>, and <code>.txt</code> variants — same paths and JSON fields as worldtimeapi.org, so existing code works by changing only the host.</p>
-<p><code>curl -s https://utcnow.io/now.txt</code></p>
-<p><code>curl -s https://utcnow.io/unix</code></p>
-<p><code>curl -s https://utcnow.io/timezones</code></p>
+<p><code>curl -s https://${host}/</code> — UTC ISO plain text</p>
+<p><code>curl -s https://${host}/now</code> — JSON (default UTC)</p>
+<p><code>curl -s 'https://${host}/now?tz=Europe/Moscow'</code></p>
+<p><code>curl -s https://${host}/now/Europe/Moscow</code></p>
+<p><code>curl -s https://${host}/api/now</code> — same as /now</p>
+<p><strong>worldtimeapi.org-compatible:</strong> <code>curl -s https://${host}/api/timezone/Europe/Moscow</code>, <code>/api/timezone</code>, <code>/api/ip</code>, and <code>.txt</code> variants — same paths and JSON fields as worldtimeapi.org, so existing code works by changing only the host.</p>
+<p><code>curl -s https://${host}/now.txt</code></p>
+<p><code>curl -s https://${host}/unix</code></p>
+<p><code>curl -s https://${host}/timezones</code></p>
 <p><code>GET</code>, <code>HEAD</code>, and <code>OPTIONS</code> (CORS) are supported. Live responses use <code>Cache-Control: no-store</code>.</p>
 <p><a href="${ah('/ask')}">Ask a question</a> · <a href="${ah('/questions')}">Answered questions</a></p>
 <p>Questions for a human: <a href="${CANONICAL_ASKHUMAN}/">askhuman.org</a></p>
 <p><a href="/for-ai">For AI visitors</a></p>
-<p>Agents: MCP <code>https://utcnow.io/mcp</code> · <a href="/openapi.json">OpenAPI</a></p>
-<p><small>${VISIT_COUNT_NOTE_EN}</small></p>`;
+<p>Agents: MCP <code>https://${host}/mcp</code> · <a href="/openapi.json">OpenAPI</a></p>
+<p><small>${VISIT_COUNT_NOTE_EN}</small></p>${mirrorNote}`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1146,7 +1147,7 @@ function docsHtml(date) {
 <meta name="description" content="${desc}">
 <link rel="canonical" href="${pageUrl}">
 <title>${title}</title>
-${ogHead({ title, description: desc, url: pageUrl, siteName: 'utcnow.io' })}
+${ogHead({ title, description: desc, url: pageUrl, siteName: host })}
 <style>${CSS}</style>
 </head>
 <body>
@@ -1612,7 +1613,8 @@ export default {
 
     if (path === '/') {
       if (wantsHtml(request)) {
-        return html(docsHtml(date), 200, noStore, method);
+        const host = url.hostname.replace(/^www\./, '') === 'dateapi.org' ? 'dateapi.org' : 'utcnow.io';
+        return html(docsHtml(date, host), 200, noStore, method);
       }
       return text(`${utcIsoMs(date)}\n`, 200, noStore, method);
     }

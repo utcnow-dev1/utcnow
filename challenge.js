@@ -209,9 +209,10 @@ export async function submitChallengeAnswers(env, challengeId, answers, nowMs) {
   }
 
   for (let i = 0; i < content.questions.length; i += 1) {
-    const expected = normalizeAnswer(content.questions[i].expected);
+    const question = content.questions[i];
     const given = normalizeAnswer(answers[i]);
-    if (expected !== given) {
+    const accepted = [question.expected, ...(question.accept ?? [])].map(normalizeAnswer);
+    if (!accepted.includes(given)) {
       await recordChallengeStats(env.Q, 'failed');
       return { ok: false, status: 403, body: { error: 'failed', reason: 'wrong answer' } };
     }
