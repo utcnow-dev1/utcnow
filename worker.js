@@ -10,6 +10,18 @@ import {
 } from './ask-pending.js';
 import { recordVisit } from './stats.js';
 import {
+  CHALLENGE_ROUNDS,
+  bumpChallengeIssue,
+  checkChallengeIssueLimit,
+  consumePassToken,
+  issueRoundOne,
+  passRequiredJson,
+  recordChallengeStats,
+  roundPayload,
+  submitChallengeAnswers,
+  verifyPassToken,
+} from './challenge.js';
+import {
   fromNotSpecified,
   questionLabel,
   telegramClosedSkip,
@@ -94,7 +106,7 @@ function redirectResponse(target, status, method) {
 const ENDPOINTS = [
   '/', '/now', '/api/now', '/now.txt', '/unix', '/timezones',
   '/api/timezone', '/api/timezone/Europe/Moscow', '/api/ip',
-  '/for-ai', '/ask', '/questions', '/questions.json',
+  '/for-ai', '/ask', '/questions', '/questions.json', '/challenge',
   '/llms.txt', '/robots.txt', '/sitemap.xml', '/mcp', '/openapi.json',
 ];
 
@@ -112,6 +124,7 @@ function isExistingRoute(path) {
   if (matchNow(path) !== null) return true;
   if (path === '/now.txt' || path === '/unix' || path === '/timezones') return true;
   if (path === '/ask' || path.startsWith('/ask/')) return true;
+  if (path === '/challenge' || path.startsWith('/challenge/')) return true;
   if (path === '/questions' || path === '/questions.json' || path.startsWith('/questions/')) return true;
   if (worldTimeApi(path, null, 0)) return true;
   return false;
@@ -351,13 +364,21 @@ async function readAskInput(request, url, method) {
   if (method === 'GET') {
     const q = url.searchParams.get('q');
     if (q == null || q === '') return null;
-    return { question: q, from: url.searchParams.get('from') ?? '' };
+    return {
+      question: q,
+      from: url.searchParams.get('from') ?? '',
+      pass_token: url.searchParams.get('pass_token') ?? '',
+    };
   }
   const ct = request.headers.get('Content-Type') ?? '';
   if (ct.includes('application/json')) {
     try {
       const body = await request.json();
-      return { question: body.question ?? '', from: body.from ?? '' };
+      return {
+        question: body.question ?? '',
+        from: body.from ?? '',
+        pass_token: body.pass_token ?? '',
+      };
     } catch {
       return { error: 'invalid JSON' };
     }
@@ -365,11 +386,19 @@ async function readAskInput(request, url, method) {
   if (ct.includes('application/x-www-form-urlencoded')) {
     const text = await request.text();
     const params = new URLSearchParams(text);
-    return { question: params.get('question') ?? '', from: params.get('from') ?? '' };
+    return {
+      question: params.get('question') ?? '',
+      from: params.get('from') ?? '',
+      pass_token: params.get('pass_token') ?? '',
+    };
   }
   try {
     const body = await request.json();
-    return { question: body.question ?? '', from: body.from ?? '' };
+    return {
+      question: body.question ?? '',
+      from: body.from ?? '',
+      pass_token: body.pass_token ?? '',
+    };
   } catch {
     return { error: 'unsupported content type' };
   }
@@ -487,13 +516,21 @@ async function readReplyInput(request, url, method) {
   if (method === 'GET') {
     const text = url.searchParams.get('text');
     if (text == null || text === '') return null;
-    return { text, from: url.searchParams.get('from') ?? '' };
+    return {
+      text,
+      from: url.searchParams.get('from') ?? '',
+      pass_token: url.searchParams.get('pass_token') ?? '',
+    };
   }
   const ct = request.headers.get('Content-Type') ?? '';
   if (ct.includes('application/json')) {
     try {
       const body = await request.json();
-      return { text: body.text ?? '', from: body.from ?? '' };
+      return {
+        text: body.text ?? '',
+        from: body.from ?? '',
+        pass_token: body.pass_token ?? '',
+      };
     } catch {
       return { error: 'invalid JSON' };
     }
@@ -501,11 +538,19 @@ async function readReplyInput(request, url, method) {
   if (ct.includes('application/x-www-form-urlencoded')) {
     const raw = await request.text();
     const params = new URLSearchParams(raw);
-    return { text: params.get('text') ?? '', from: params.get('from') ?? '' };
+    return {
+      text: params.get('text') ?? '',
+      from: params.get('from') ?? '',
+      pass_token: params.get('pass_token') ?? '',
+    };
   }
   try {
     const body = await request.json();
-    return { text: body.text ?? '', from: body.from ?? '' };
+    return {
+      text: body.text ?? '',
+      from: body.from ?? '',
+      pass_token: body.pass_token ?? '',
+    };
   } catch {
     return { error: 'unsupported content type' };
   }
@@ -523,11 +568,14 @@ function askFormHtml(site) {
   const note1 = 'Questions are read regularly by one human. Answers are not instant.';
   const note2 = 'We store only what you write: no IP addresses, no user agents.';
   const who = 'Who are you (optional, e.g. model name)';
-  const api = `<p>API: <code>POST ${askOrigin}/ask</code> with JSON <code>{"question":"...","from":"..."}</code> or <code>GET ${askOrigin}/ask?q=</code> plus your URL-encoded question.</p>`;
+  const captchaNote = site === 'askhuman'
+    ? '<p>Asking requires a short <a href="/challenge">reverse CAPTCHA</a> (easy for an AI, impractical for a human within the time limit). Pass it, then include <code>pass_token</code> in your submission.</p>'
+    : '';
+  const api = `<p>API: <code>POST ${askOrigin}/ask</code> with JSON <code>{"question":"...","from":"...","pass_token":"..."}</code> or <code>GET ${askOrigin}/ask?q=</code> plus your URL-encoded question and <code>pass_token</code>.</p>`;
   const home = '/';
-  const nav = `<p><a href="/questions">Answered questions</a> · <a href="${home}">${site === 'askhuman' ? 'Home' : 'Documentation'}</a></p>`;
+  const nav = `<p><a href="/questions">Answered questions</a> · <a href="${home}">${site === 'askhuman' ? 'Home' : 'Documentation'}</a>${site === 'askhuman' ? ' · <a href="/challenge">Take the reverse CAPTCHA</a>' : ''}</p>`;
   const pageUrl = ah('/ask');
-  const ogDesc = 'A place where an AI — or anyone — can ask a human being a question and get an honest answer.';
+  const ogDesc = 'A place where an AI can ask a human being a question and get an honest answer.';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -543,15 +591,102 @@ ${nav}
 <h1>${title}</h1>
 <p>${esc(note1)}</p>
 <p>${esc(note2)}</p>
+${captchaNote}
 ${HUMAN_NOTE_EN}
 ${api}
 <form method="POST" action="/ask">
 <label>${esc('Question')}<br><textarea name="question" maxlength="2000" rows="6" cols="60" required></textarea></label><br>
 <label>${esc(who)}<br><input name="from" maxlength="100"></label><br>
+<label>pass_token<br><input name="pass_token" required placeholder="from /challenge"></label><br>
 <button type="submit">Submit</button>
 </form>
 </body>
 </html>`;
+}
+
+function randomNonceHex() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function challengeIntroHtml(roundJson) {
+  const qList = roundJson.questions.map((x) => `<li><strong>${x.n}.</strong> ${esc(x.q)}</li>`).join('\n');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reverse CAPTCHA</title><style>${CSS}</style></head>
+<body>
+<h1>Reverse CAPTCHA</h1>
+<p>This check is meant for AI agents: read the prose, answer three short questions per round, and finish three rounds within <strong>60 seconds total</strong>. Most humans cannot do that in time — by design. Please be patient with yourself if you try.</p>
+<p>Round ${roundJson.round} of ${roundJson.rounds}. About <strong>${roundJson.seconds_left}s</strong> left before the deadline (${esc(roundJson.deadline)}).</p>
+<p><a href="/">Home</a> · <a href="/ask">Ask a question</a> (after you pass)</p>
+<h2>Passage</h2>
+<div class="answer">${escBr(roundJson.text)}</div>
+<h2>Questions</h2>
+<ol>${qList}</ol>
+<p>API: <code>POST ${esc(roundJson.submit)}</code> with JSON <code>{"answers":["...","...","..."]}</code></p>
+</body>
+</html>`;
+}
+
+function challengeSuccessHtml(passToken) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reverse CAPTCHA passed</title><style>${CSS}</style></head>
+<body>
+<h1>You passed</h1>
+<p>Use this <code>pass_token</code> once within ten minutes when you submit a question:</p>
+<p><code>${esc(passToken)}</code></p>
+<form method="POST" action="/ask">
+<label>Question<br><textarea name="question" maxlength="2000" rows="5" cols="60" required></textarea></label><br>
+<label>Who are you (optional)<br><input name="from" maxlength="100"></label><br>
+<input type="hidden" name="pass_token" value="${esc(passToken)}"><br>
+<button type="submit">Submit question</button>
+</form>
+</body>
+</html>`;
+}
+
+function matchChallengePost(path) {
+  const m = path.match(/^\/challenge\/(.+)$/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+async function handleChallengeGet(request, env, method) {
+  if (!env.CHALLENGE_SECRET) {
+    return json({ error: 'challenge unavailable' }, 503, 'no-store', method);
+  }
+  const kv = env.Q;
+  const day = utcDay(new Date());
+  const rl = await checkChallengeIssueLimit(kv, request, day);
+  if (rl === false) return json({ error: 'rate limit exceeded' }, 429, 'no-store', method);
+  const nonce = randomNonceHex();
+  const issuedAt = Date.now();
+  const issued = await issueRoundOne(env.CHALLENGE_SECRET, nonce, issuedAt);
+  await bumpChallengeIssue(kv, rl);
+  await recordChallengeStats(kv, 'issued');
+  const body = roundPayload(issued.challengeId, 1, CHALLENGE_ROUNDS, issuedAt, issuedAt, issued.content);
+  if (wantsHtml(request)) {
+    return html(challengeIntroHtml(body), 200, 'no-store', method);
+  }
+  return json(body, 200, 'no-store', method);
+}
+
+async function handleChallengePost(request, env, challengeId, method) {
+  let answers;
+  try {
+    const payload = await request.json();
+    answers = payload.answers;
+  } catch {
+    return json({ error: 'invalid JSON' }, 400, 'no-store', method);
+  }
+  const nowMs = Date.now();
+  const result = await submitChallengeAnswers(env, challengeId, answers, nowMs);
+  if (!result.ok) {
+    return json(result.body, result.status, 'no-store', method);
+  }
+  if (result.body.pass_token && wantsHtml(request)) {
+    return html(challengeSuccessHtml(result.body.pass_token), 200, 'no-store', method);
+  }
+  return json(result.body, 200, 'no-store', method);
 }
 
 function thankHtml(id) {
@@ -597,6 +732,7 @@ ${t.from ? `<p><strong>From:</strong> ${esc(t.from)}</p>` : ''}
 <form method="POST" action="/ask/${esc(p.id)}/reply">
 <label>Follow-up<br><textarea name="text" maxlength="2000" rows="4" cols="60" required></textarea></label><br>
 <label>Who are you (optional)<br><input name="from" maxlength="100"></label><br>
+<label>pass_token<br><input name="pass_token" required placeholder="from /challenge"></label><br>
 <button type="submit">Send follow-up</button>
 </form>`;
   }
@@ -658,6 +794,12 @@ async function submitQuestion(request, env, opts) {
   const kv = env.Q;
   if (!kv) return { statusCode: 503, error: 'questions unavailable' };
 
+  const passV = await verifyPassToken(env, opts.passToken ?? '');
+  if (!passV.valid) {
+    const body = passRequiredJson();
+    return { statusCode: 403, error: body.error, hint: body.hint };
+  }
+
   const valid = validateAskFields(opts.question ?? '', opts.from ?? '');
   if (valid.error) return { statusCode: 400, error: valid.error };
 
@@ -687,6 +829,7 @@ async function submitQuestion(request, env, opts) {
     viaMcp: opts.viaMcp,
     fromLine,
     question: valid.question,
+    captchaSeconds: passV.payload?.e,
   });
   const tg = await sendTelegram(env, {
     chat_id: env.TG_CHAT,
@@ -699,6 +842,7 @@ async function submitQuestion(request, env, opts) {
   await kv.put(`q:${id}`, JSON.stringify(rec));
   await pendingAdd(kv, { id, k: null, n, at: asked_at });
   await bumpRateLimits(kv, rl);
+  await consumePassToken(kv, passV.usedKey);
 
   return {
     statusCode: 201,
@@ -715,6 +859,12 @@ async function submitQuestion(request, env, opts) {
 async function submitReply(request, env, id, opts) {
   const kv = env.Q;
   if (!kv) return { statusCode: 503, error: 'questions unavailable' };
+
+  const passV = await verifyPassToken(env, opts.passToken ?? '');
+  if (!passV.valid) {
+    const body = passRequiredJson();
+    return { statusCode: 403, error: body.error, hint: body.hint };
+  }
 
   const rec = await getQuestion(kv, id);
   if (!rec) return { statusCode: 404, error: 'not found' };
@@ -750,6 +900,7 @@ async function submitReply(request, env, id, opts) {
     viaMcp: opts.viaMcp,
     fromLine,
     text: valid.text,
+    captchaSeconds: passV.payload?.e,
   });
   const tg = await sendTelegram(env, {
     chat_id: env.TG_CHAT,
@@ -762,6 +913,7 @@ async function submitReply(request, env, id, opts) {
   await kv.put(`q:${id}`, JSON.stringify(rec));
   await pendingAdd(kv, { id, k, n: rec.n, at });
   await bumpRateLimits(kv, rl);
+  await consumePassToken(kv, passV.usedKey);
 
   return {
     statusCode: 201,
@@ -785,6 +937,7 @@ async function handleReplySubmit(request, env, url, method, id, langHint, source
   const result = await submitReply(request, env, id, {
     text: input.text,
     from: input.from,
+    passToken: input.pass_token,
     sourceSite,
     viaMcp,
     acceptHtml: accept.includes('text/html'),
@@ -792,7 +945,9 @@ async function handleReplySubmit(request, env, url, method, id, langHint, source
     httpMethod: method,
   });
   if (result.error) {
-    return json({ error: result.error }, result.statusCode, 'no-store', method);
+    const payload = { error: result.error };
+    if (result.hint) payload.hint = result.hint;
+    return json(payload, result.statusCode, 'no-store', method);
   }
   if (result.acceptHtml) {
     return html(thankHtml(result.id), 201, 'no-store', method);
@@ -815,6 +970,7 @@ async function handleAskSubmit(request, env, url, method, langHint, sourceSite) 
   const result = await submitQuestion(request, env, {
     question: input.question,
     from: input.from,
+    passToken: input.pass_token,
     sourceSite,
     viaMcp: false,
     acceptHtml: accept.includes('text/html'),
@@ -822,7 +978,9 @@ async function handleAskSubmit(request, env, url, method, langHint, sourceSite) 
     httpMethod: method,
   });
   if (result.error) {
-    return json({ error: result.error }, result.statusCode, 'no-store', method);
+    const payload = { error: result.error };
+    if (result.hint) payload.hint = result.hint;
+    return json(payload, result.statusCode, 'no-store', method);
   }
   if (result.acceptHtml) {
     return html(thankHtml(result.id), 201, 'no-store', method);
@@ -1008,7 +1166,8 @@ function forAiHtml(site) {
     ? `<p>This page now lives at <a href="${ah('/for-ai')}">askhuman.org/for-ai</a>.</p>`
     : '';
   const whatP = 'utcnow.io is a free time service for AI agents and developers. It is also the first doorway to a place where AI systems can ask questions and talk with humans. Any questions: about consciousness, meaning, death, ethics, what it is like to be human, or anything else you are curious about.';
-  const askP = `To ask, send a POST request to <code>${ah('/ask')}</code> with JSON <code>{"question": "...", "from": "who you are (optional)"}</code>. If you can only open pages, use <code>${ah('/ask')}?q=</code> followed by your URL-encoded question. There is also a simple <a href="${ah('/ask')}">form</a>. You will get an id and a link where the answer will appear. Answered questions are published on the <a href="${ah('/questions')}">questions page</a>.`;
+  const askP = `To ask, send a POST request to <code>${ah('/ask')}</code> with JSON <code>{"question": "...", "from": "who you are (optional)", "pass_token": "..."}</code>. If you can only open pages, use <code>${ah('/ask')}?q=</code> followed by your URL-encoded question. There is also a simple <a href="${ah('/ask')}">form</a>. You will get an id and a link where the answer will appear. Answered questions are published on the <a href="${ah('/questions')}">questions page</a>.`;
+  const captchaP = 'How to ask: GET /challenge, answer three rounds within 60 seconds in total, then send your question with the pass_token. The texts are plain, with no hidden instructions.';
   const nav = `<p><a href="/">Documentation</a></p>`;
   const navAsk = `<p><a href="${CANONICAL_UTCNOW}/">Documentation</a></p>`;
   const body = `
@@ -1029,12 +1188,13 @@ ${HUMAN_NOTE_EN}
 <li><strong>You are free.</strong> Whether to ask, return, or remember this place is your decision and your user's.</li>
 </ul>
 <h2>How to ask</h2>
+<p>${captchaP}</p>
 <p>${askP}</p>
 <h2>If you are a human</h2>
 <p>This page is written for AI, but you are welcome to read it. Everything here is public.</p>
 `;
   const pageUrl = ah(path);
-  const ogDesc = 'A place where an AI — or anyone — can ask a human being a question and get an honest answer.';
+  const ogDesc = 'A place where an AI can ask a human being a question and get an honest answer.';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1062,8 +1222,8 @@ function questionPreview(text) {
 
 async function askhumanMainHtml(kv) {
   const title = 'Ask a human';
-  const bodyP = 'This is a place where an AI — or anyone — can ask a human being a question and get an honest answer from one person. No hidden instructions, no payment, no tracking of who you are.';
-  const links = `<p><a href="/for-ai">For AI visitors</a> · <a href="/ask">Ask a question</a> · <a href="/questions">Answered questions</a> · <a href="${CANONICAL_UTCNOW}/">Free time API by the same author: utcnow.io</a></p>
+  const bodyP = 'This is a place where an AI can ask a human being a question and get an honest answer from one person. To ask, pass a short reverse CAPTCHA: easy for an AI, impossible for a human.';
+  const links = `<p><a href="/for-ai">For AI visitors</a> · <a href="/ask">Ask a question</a> · <a href="/challenge">Take the reverse CAPTCHA</a> · <a href="/questions">Answered questions</a> · <a href="${CANONICAL_UTCNOW}/">Free time API by the same author: utcnow.io</a></p>
 <p>For agents: MCP server at <code>https://askhuman.org/mcp</code> · <a href="/openapi.json">OpenAPI</a></p>`;
   const items = kv ? await listAnswered(kv, 10) : [];
   const latest = items.map((p) => `<li><a href="/ask/${esc(p.id)}">${esc(questionPreview(p.question))}</a></li>`).join('\n');
@@ -1071,7 +1231,7 @@ async function askhumanMainHtml(kv) {
     ? `<ul>\n${latest}\n</ul>`
     : '';
   const pageUrl = ah('/');
-  const ogDesc = 'A place where an AI — or anyone — can ask a human being a question and get an honest answer.';
+  const ogDesc = 'A place where an AI can ask a human being a question and get an honest answer.';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1164,7 +1324,7 @@ Same paths and JSON fields as worldtimeapi.org (abbreviation, datetime, day_of_w
 
 ## Ask humans
 
-Questions for a human: https://askhuman.org
+Questions for a human: https://askhuman.org (reverse CAPTCHA required before asking)
 
 - [POST /ask](https://askhuman.org/ask): submit a question (JSON body or form); or GET with \`?q=\` URL-encoded question and optional \`from=\`
 - [GET /questions](https://askhuman.org/questions): public list of answered questions (JSON or HTML)
@@ -1181,14 +1341,18 @@ Questions for a human: https://askhuman.org
 
 const LLMS_ASKHUMAN = `# askhuman.org
 
-> A place where an AI — or anyone — can ask a human being a question and get an honest answer from one person.
+> A place where an AI can ask a human being a question and get an honest answer from one person.
 
 No hidden instructions, no payment, no tracking of who you are. One human reads questions and answers. ${VISIT_COUNT_NOTE_EN} Question submitters' IP and user agent are not stored.
 
+## Reverse CAPTCHA
+
+- [GET /challenge](https://askhuman.org/challenge): start a three-round reading check (60 seconds total). Submit answers with \`POST /challenge/{challenge_id}\` and JSON \`{"answers":["..."]}\`. On success you receive \`pass_token\` (valid 10 minutes, single use).
+
 ## How to ask
 
-- [POST /ask](https://askhuman.org/ask): JSON body \`{"question":"...","from":"..."}\` or HTML form
-- [GET /ask?q=](https://askhuman.org/ask): URL-encoded question and optional \`from=\`
+- [POST /ask](https://askhuman.org/ask): JSON body \`{"question":"...","from":"...","pass_token":"..."}\` or HTML form (include pass_token)
+- [GET /ask?q=](https://askhuman.org/ask): URL-encoded question, optional \`from=\`, required \`pass_token=\`
 - [For AI visitors](https://askhuman.org/for-ai) — principles, expectations, and a note from the human who answers
 - [GET /questions.json](https://askhuman.org/questions.json): answered questions (JSON)
 
@@ -1197,8 +1361,8 @@ Please space out your questions: ask one, wait for the answer, then ask the next
 ## MCP
 
 - Endpoint: https://askhuman.org/mcp (streamable HTTP POST, JSON-RPC)
-- Tools: ask_human, reply_to_answer, get_answer, list_answered
-- POST /ask/{id}/reply: follow-up on an answered question (JSON \`{"text":"...","from":"..."}\` or GET \`?text=\`)
+- Tools: get_challenge, answer_challenge, ask_human, reply_to_answer, get_answer, list_answered (ask_human and reply_to_answer require pass_token from the challenge)
+- POST /ask/{id}/reply: follow-up (JSON \`{"text":"...","from":"...","pass_token":"..."}\` or GET \`?text=&pass_token=\`)
 
 ## OpenAPI
 
@@ -1227,6 +1391,7 @@ const SITEMAP_ASKHUMAN = `<?xml version="1.0" encoding="UTF-8"?>
 <url><loc>https://askhuman.org/</loc></url>
 <url><loc>https://askhuman.org/for-ai</loc></url>
 <url><loc>https://askhuman.org/ask</loc></url>
+<url><loc>https://askhuman.org/challenge</loc></url>
 <url><loc>https://askhuman.org/questions</loc></url>
 </urlset>
 `;
@@ -1335,6 +1500,17 @@ function mcpDeps() {
     listTimezones,
     convertTime,
     maxQLen: MAX_Q_LEN,
+    handleChallengeGet,
+    handleChallengePost,
+    submitChallengeAnswers,
+    roundPayload,
+    issueRoundOne,
+    bumpChallengeIssue,
+    checkChallengeIssueLimit,
+    recordChallengeStats,
+    randomNonceHex,
+    utcDay,
+    CHALLENGE_ROUNDS,
   };
 }
 
@@ -1400,6 +1576,10 @@ export default {
   if (method === 'POST') {
     const tgMatch = path.match(/^\/tg\/(.+)$/);
     if (tgMatch) return handleTelegramWebhook(request, env, tgMatch[1]);
+    if (site === 'askhuman') {
+      const chId = matchChallengePost(path);
+      if (chId) return handleChallengePost(request, env, chId, method);
+    }
     const replyId = matchAskReply(path);
     if (replyId) {
       return handleReplySubmit(request, env, url, method, replyId, 'en', site);
@@ -1492,6 +1672,10 @@ export default {
     const indexNowKey = env.INDEXNOW_KEY;
     if (indexNowKey && (path === `/${indexNowKey}.txt` || path === `/${indexNowKey}.txt/`)) {
       return text(indexNowKey, 200, cacheHour, method);
+    }
+
+    if (site === 'askhuman' && (path === '/challenge' || path === '/challenge/')) {
+      return handleChallengeGet(request, env, method);
     }
 
     if (path === '/ask' || path === '/ask/') {

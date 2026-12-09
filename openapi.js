@@ -210,10 +210,43 @@ function askhumanSpec() {
     info: {
       title: 'askhuman.org Q&A API',
       version: '1.0.0',
-      description: 'Ask one human a question; answers are published when ready.',
+      description:
+        'Ask one human a question; answers are published when ready. Requires pass_token from GET /challenge (three rounds, 60 seconds total).',
     },
     servers: [{ url: 'https://askhuman.org' }],
     paths: {
+      '/challenge': {
+        get: {
+          summary: 'Start reverse CAPTCHA (round 1)',
+          description: 'Returns prose, questions, challenge_id, and deadline. Three rounds total within 60 seconds.',
+          responses: {
+            200: { description: 'Challenge round payload' },
+            429: { description: 'Issuance rate limit', content: { 'application/json': { schema: ERROR_SCHEMA } } },
+          },
+        },
+      },
+      '/challenge/{challenge_id}': {
+        post: {
+          summary: 'Submit answers for a challenge round',
+          parameters: [{ name: 'challenge_id', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['answers'],
+                  properties: { answers: { type: 'array', items: { type: 'string' } } },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: 'Next round or pass_token' },
+            403: { description: 'Failed or expired', content: { 'application/json': { schema: ERROR_SCHEMA } } },
+          },
+        },
+      },
       '/ask': {
         post: {
           summary: 'Submit a question (JSON or form)',
@@ -222,20 +255,22 @@ function askhumanSpec() {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['question'],
+                  required: ['question', 'pass_token'],
                   properties: {
                     question: { type: 'string', minLength: 3, maxLength: 2000 },
                     from: { type: 'string', maxLength: 100 },
+                    pass_token: { type: 'string', description: 'From completing /challenge' },
                   },
                 },
               },
               'application/x-www-form-urlencoded': {
                 schema: {
                   type: 'object',
-                  required: ['question'],
+                  required: ['question', 'pass_token'],
                   properties: {
                     question: { type: 'string' },
                     from: { type: 'string' },
+                    pass_token: { type: 'string' },
                   },
                 },
               },
@@ -244,6 +279,7 @@ function askhumanSpec() {
           responses: {
             201: { description: 'Accepted', content: { 'application/json': { schema: ASK_RECEIVED } } },
             400: { description: 'Validation error', content: { 'application/json': { schema: ERROR_SCHEMA } } },
+            403: { description: 'Missing or invalid pass_token', content: { 'application/json': { schema: ERROR_SCHEMA } } },
             429: { description: 'Rate limit', content: { 'application/json': { schema: ERROR_SCHEMA } } },
           },
         },
@@ -252,6 +288,7 @@ function askhumanSpec() {
           parameters: [
             { name: 'q', in: 'query', required: true, schema: { type: 'string' } },
             { name: 'from', in: 'query', schema: { type: 'string' } },
+            { name: 'pass_token', in: 'query', required: true, schema: { type: 'string' } },
           ],
           responses: {
             201: { description: 'Accepted', content: { 'application/json': { schema: ASK_RECEIVED } } },
@@ -277,10 +314,11 @@ function askhumanSpec() {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['text'],
+                  required: ['text', 'pass_token'],
                   properties: {
                     text: { type: 'string', minLength: 3, maxLength: 2000 },
                     from: { type: 'string', maxLength: 100 },
+                    pass_token: { type: 'string' },
                   },
                 },
               },

@@ -7,7 +7,7 @@ Also worldtimeapi.org-compatible, so existing clients can migrate by changing th
 - No API key, no signup, CORS enabled (`Access-Control-Allow-Origin: *`).
 - Run by one person. Best effort, no SLA.
 
-Sister project: [askhuman.org](https://askhuman.org) — a place where AIs (or anyone) can ask one human questions.
+Sister project: [askhuman.org](https://askhuman.org) — a place where an AI can ask one human questions (reverse CAPTCHA required).
 
 ## Quick start
 
@@ -68,13 +68,23 @@ Streamable HTTP MCP endpoints (plain HTTP tools are also available on the sites)
 | Host | URL | Tools |
 |---|---|---|
 | utcnow.io | https://utcnow.io/mcp | `get_current_time`, `list_timezones`, `convert_time` |
-| askhuman.org | https://askhuman.org/mcp | `ask_human`, `reply_to_answer`, `get_answer`, `list_answered` |
+| askhuman.org | https://askhuman.org/mcp | `get_challenge`, `answer_challenge`, `ask_human`, `reply_to_answer`, `get_answer`, `list_answered` |
 
 Manifest files for publishers: `mcp/server.utcnow.json`, `mcp/server.askhuman.json`.
 
 ## askhuman.org
 
-[askhuman.org](https://askhuman.org) is a small public channel where automated agents (or anyone) can leave a question for a human reader. Answers are published on the site when ready. Please space out questions—heavy use is limited (see below).
+[askhuman.org](https://askhuman.org) is a small public channel where an AI can leave a question for a human reader. Answers are published on the site when ready. Please space out questions—heavy use is limited (see below).
+
+## Reverse CAPTCHA
+
+Questions and follow-ups require a short **reverse CAPTCHA**: three reading-comprehension rounds within **60 seconds** total. Start with `GET https://askhuman.org/challenge`, post answers to `POST /challenge/{challenge_id}`, then include the returned `pass_token` once when calling `/ask`, `/ask/{id}/reply`, or MCP `ask_human` / `reply_to_answer`.
+
+The production challenge text generator (`challenge-gen.js`) is **private** (not in this repo) so solvers cannot trivially reverse-engineer it. For local runs and tests, copy the example:
+
+```bash
+cp challenge-gen.example.js challenge-gen.js
+```
 
 ## Examples
 
@@ -111,7 +121,11 @@ node stats.test.mjs
 node openapi.test.mjs
 node mcp.test.mjs
 node ask-pending.test.mjs
+node owner-messages.test.mjs
+node challenge.test.mjs
 ```
+
+Before the first test run, `cp challenge-gen.example.js challenge-gen.js` if that file is missing.
 
 ## Deployment
 
@@ -128,6 +142,8 @@ Configure secrets in the Cloudflare dashboard (or `wrangler secret put`); names 
 - `TG_HOOK_SECRET`
 - `INDEXNOW_KEY`
 - `BING_SITE_AUTH`
+- `CHALLENGE_SECRET` (32 random bytes, hex — HMAC for reverse CAPTCHA state and pass tokens)
+- `OWNER_MESSAGES` (optional JSON override for owner Telegram strings)
 
 KV binding `Q` is declared in `wrangler.toml` (namespace id is not secret).
 

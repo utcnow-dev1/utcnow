@@ -84,6 +84,7 @@ ok(pathGroup('/api/ip') === 'compat', 'path compat ip', '');
 ok(pathGroup('/for-ai') === 'for_ai', 'path for-ai', '');
 ok(pathGroup('/llms.txt') === 'for_ai', 'path llms', '');
 ok(pathGroup('/ask') === 'ask', 'path ask', '');
+ok(pathGroup('/challenge', 'askhuman.org') === 'challenge', 'path challenge', '');
 ok(pathGroup('/questions') === 'ask', 'path questions', '');
 ok(pathGroup('/tg/secret') === null, 'path tg skip', '');
 ok(pathGroup('/robots.txt') === null, 'path robots skip', '');
@@ -136,6 +137,7 @@ ok(summary.includes('AI crawlers: 12 (GPTBot 12, ClaudeBot 5)'), 'summary crawle
 ok(summary.includes('API 20'), 'summary api total', summary);
 ok(summary.includes('worldtimeapi compat 4'), 'summary compat en', summary);
 ok(summary.includes('For AI 2'), 'summary for_ai en', summary);
+ok(summary.includes('Reverse CAPTCHA outcomes'), 'summary challenge outcomes', summary);
 
 const summaryCustom = formatWeeklySummary(
   ['2025-12-01', '2025-12-07'],

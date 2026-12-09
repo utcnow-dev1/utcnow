@@ -1,5 +1,6 @@
 import worker from './worker.js';
 import { resetStatsBuffer } from './stats.js';
+import { rebuildRoundContent, verifyStateToken } from './challenge.js';
 
 resetStatsBuffer();
 
@@ -22,10 +23,12 @@ function assert(cond, name, msg) {
 }
 
 const TEST_IP = '203.0.113.50';
+const CHALLENGE_SECRET = '0123456789abcdef'.repeat(4);
 const ENV_BASE = {
   TG_TOKEN: 'test-token',
   TG_CHAT: '12345',
   TG_HOOK_SECRET: 'hook-secret',
+  CHALLENGE_SECRET,
 };
 
 class MockKV {
@@ -148,7 +151,7 @@ async function run() {
     const res = await mcpPost('askhuman.org', { jsonrpc: '2.0', id: 2, method: 'initialize', params: {} }, env);
     const data = JSON.parse(await res.text());
     assert(data.result?.serverInfo?.name === 'askhuman', 'askhuman serverInfo', '');
-    assert(data.result?.instructions?.includes('not instant'), 'askhuman instructions', '');
+    assert(data.result?.instructions?.includes('pass_token'), 'askhuman instructions captcha', '');
   }
 
   {
@@ -161,7 +164,11 @@ async function run() {
     const res = await mcpPost('askhuman.org', { jsonrpc: '2.0', id: 4, method: 'tools/list' }, env);
     assert(!/[\u0400-\u04FF]/.test(await res.clone().text()), 'tools/list no cyrillic', '');
     const names = JSON.parse(await res.text()).result.tools.map((t) => t.name);
-    assert(names.join(',') === 'ask_human,reply_to_answer,get_answer,list_answered', 'askhuman tools', names.join(','));
+    assert(
+      names.join(',') === 'get_challenge,answer_challenge,ask_human,reply_to_answer,get_answer,list_answered',
+      'askhuman tools',
+      names.join(','),
+    );
   }
 
   {
@@ -176,15 +183,52 @@ async function run() {
     assert(data.timezone === 'Europe/Moscow', 'get_current_time tz', data.timezone);
   }
 
+  async function mcpPassToken(e) {
+    const start = await mcpPost('askhuman.org', {
+      jsonrpc: '2.0',
+      id: 800,
+      method: 'tools/call',
+      params: { name: 'get_challenge', arguments: {} },
+    }, e);
+    let cur = JSON.parse(JSON.parse(await start.text()).result.content[0].text);
+    for (let i = 0; i < 4; i += 1) {
+      if (cur.pass_token) return cur.pass_token;
+      const payload = await verifyStateToken(CHALLENGE_SECRET, cur.challenge_id);
+      const content = await rebuildRoundContent(CHALLENGE_SECRET, payload);
+      const answers = content.questions.map((q) => q.expected);
+      const step = await mcpPost('askhuman.org', {
+        jsonrpc: '2.0',
+        id: 810 + i,
+        method: 'tools/call',
+        params: { name: 'answer_challenge', arguments: { challenge_id: cur.challenge_id, answers } },
+      }, e);
+      cur = JSON.parse(JSON.parse(await step.text()).result.content[0].text);
+    }
+    throw new Error('mcpPassToken failed');
+  }
+
+  {
+    const e = { ...ENV_BASE, Q: new MockKV() };
+    const res = await mcpPost('askhuman.org', {
+      jsonrpc: '2.0',
+      id: 801,
+      method: 'tools/call',
+      params: { name: 'ask_human', arguments: { question: 'no token' } },
+    }, e);
+    const text = JSON.parse(await res.text()).result.content[0].text;
+    assert(text.includes('/challenge'), 'mcp ask_human without token', text);
+  }
+
   tgCalls.length = 0;
   const kv = new MockKV();
   const e = { ...ENV_BASE, Q: kv };
   {
+    const token = await mcpPassToken(e);
     const res = await mcpPost('askhuman.org', {
       jsonrpc: '2.0',
       id: 8,
       method: 'tools/call',
-      params: { name: 'ask_human', arguments: { question: 'MCP test question?', from: 'mcp-test' } },
+      params: { name: 'ask_human', arguments: { question: 'MCP test question?', from: 'mcp-test', pass_token: token } },
     }, e);
     const outer = JSON.parse(await res.text());
     const inner = outer.result.content[0].text;
@@ -194,19 +238,21 @@ async function run() {
   }
 
   for (let i = 0; i < 4; i += 1) {
+    const token = await mcpPassToken(e);
     await mcpPost('askhuman.org', {
       jsonrpc: '2.0',
       id: 10 + i,
       method: 'tools/call',
-      params: { name: 'ask_human', arguments: { question: `fill rate ${i} xx` } },
+      params: { name: 'ask_human', arguments: { question: `fill rate ${i} xx`, pass_token: token } },
     }, e);
   }
   {
+    const token = await mcpPassToken(e);
     const res = await mcpPost('askhuman.org', {
       jsonrpc: '2.0',
       id: 99,
       method: 'tools/call',
-      params: { name: 'ask_human', arguments: { question: 'sixth via mcp?' } },
+      params: { name: 'ask_human', arguments: { question: 'sixth via mcp?', pass_token: token } },
     }, e);
     const data = JSON.parse(await res.text());
     assert(data.result?.isError === true, 'mcp rate limit', JSON.stringify(data));
@@ -229,11 +275,15 @@ async function run() {
     await replyKv.put('q:abcdefghij', JSON.stringify({
       id: 'abcdefghij', n: 1, status: 'answered', question: 'Q?', answer: 'A.', asked_at: '2026-01-01T00:00:00Z', answered_at: '2026-01-02T00:00:00Z', ans_index: 'ans:1:abcdefghij',
     }));
+    const token = await mcpPassToken(replyEnv);
     const res = await mcpPost('askhuman.org', {
       jsonrpc: '2.0',
       id: 20,
       method: 'tools/call',
-      params: { name: 'reply_to_answer', arguments: { id: 'abcdefghij', text: 'MCP follow-up text?', from: 'mcp' } },
+      params: {
+        name: 'reply_to_answer',
+        arguments: { id: 'abcdefghij', text: 'MCP follow-up text?', from: 'mcp', pass_token: token },
+      },
     }, replyEnv);
     const text = JSON.parse(await res.text()).result.content[0].text;
     assert(text.includes('follow_up: 1'), 'reply_to_answer mcp', text);

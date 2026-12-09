@@ -127,7 +127,7 @@ export function hostBucket(hostname) {
 }
 
 /**
- * @returns {'api'|'compat'|'for_ai'|'ask'|'mcp'|'other'|null} null = do not count (/tg/)
+ * @returns {'api'|'compat'|'for_ai'|'ask'|'challenge'|'other'|null} null = do not count (/tg/)
  */
 export function pathGroup(pathname, hostname) {
   const path = stripTrailingSlash(pathname);
@@ -177,6 +177,10 @@ export function pathGroup(pathname, hostname) {
     return 'ask';
   }
 
+  if (site === 'askhuman' && (path === '/challenge' || path.startsWith('/challenge/'))) {
+    return 'challenge';
+  }
+
   return 'other';
 }
 
@@ -189,7 +193,12 @@ function emptyBots() {
 }
 
 function emptyDayRecord() {
-  return { category: {}, bots: emptyBots(), hosts: { utcnow: 0, askhuman: 0 } };
+  return {
+    category: {},
+    bots: emptyBots(),
+    hosts: { utcnow: 0, askhuman: 0 },
+    challenge: { issued: 0, passed: 0, failed: 0 },
+  };
 }
 
 function normalizeHosts(raw) {
@@ -197,6 +206,15 @@ function normalizeHosts(raw) {
   return {
     utcnow: raw.utcnow ?? 0,
     askhuman: raw.askhuman ?? 0,
+  };
+}
+
+function normalizeChallenge(raw) {
+  if (!raw || typeof raw !== 'object') return { issued: 0, passed: 0, failed: 0 };
+  return {
+    issued: raw.issued ?? 0,
+    passed: raw.passed ?? 0,
+    failed: raw.failed ?? 0,
   };
 }
 
@@ -220,6 +238,7 @@ function parseDayRecord(raw) {
       category: o.category ?? {},
       bots: normalizeBots(o.bots),
       hosts: normalizeHosts(o.hosts),
+      challenge: normalizeChallenge(o.challenge),
     };
   } catch {
     return emptyDayRecord();
@@ -242,6 +261,7 @@ export function mergeDayRecords(base, delta) {
       ai_assistant: { ...base.bots.ai_assistant },
     },
     hosts: normalizeHosts(base.hosts),
+    challenge: normalizeChallenge(base.challenge),
   };
   for (const [cat, groups] of Object.entries(delta.category ?? {})) {
     if (!out.category[cat]) out.category[cat] = {};
@@ -254,6 +274,10 @@ export function mergeDayRecords(base, delta) {
   const dh = normalizeHosts(delta.hosts);
   out.hosts.utcnow += dh.utcnow;
   out.hosts.askhuman += dh.askhuman;
+  const ch = normalizeChallenge(delta.challenge);
+  out.challenge.issued += ch.issued;
+  out.challenge.passed += ch.passed;
+  out.challenge.failed += ch.failed;
   return out;
 }
 
@@ -339,7 +363,7 @@ export function sumCategoryTotals(mergedDays) {
     script: 0,
     human: 0,
   };
-  const groups = { api: 0, compat: 0, for_ai: 0, ask: 0, other: 0 };
+  const groups = { api: 0, compat: 0, for_ai: 0, ask: 0, challenge: 0, other: 0 };
   const bots = { ai_crawler: {}, ai_assistant: {} };
 
   for (const day of mergedDays) {
@@ -388,10 +412,17 @@ export function formatWeeklySummary(dayKeys, mergedDays, env = {}) {
 
   let hostUtcnow = 0;
   let hostAskhuman = 0;
+  let chIssued = 0;
+  let chPassed = 0;
+  let chFailed = 0;
   for (const day of mergedDays) {
     const h = normalizeHosts(day.hosts);
     hostUtcnow += h.utcnow;
     hostAskhuman += h.askhuman;
+    const ch = normalizeChallenge(day.challenge);
+    chIssued += ch.issued;
+    chPassed += ch.passed;
+    chFailed += ch.failed;
   }
 
   const otherSuffix = groups.other
@@ -409,8 +440,14 @@ export function formatWeeklySummary(dayKeys, mergedDays, env = {}) {
       api: groups.api,
       compat: groups.compat,
       forAi: groups.for_ai,
+      challenge: groups.challenge,
       ask: groups.ask,
       otherSuffix,
+    }),
+    renderOwnerMessage(t.weeklyChallengeOutcomes, {
+      issued: chIssued,
+      passed: chPassed,
+      failed: chFailed,
     }),
     renderOwnerMessage(t.weeklySites, { utcnow: hostUtcnow, askhuman: hostAskhuman }),
   ];

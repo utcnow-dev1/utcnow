@@ -1,5 +1,6 @@
 import worker from './worker.js';
 import { resetStatsBuffer } from './stats.js';
+import { rebuildRoundContent, verifyStateToken } from './challenge.js';
 
 resetStatsBuffer();
 const pendingWaitUntil = [];
@@ -23,10 +24,12 @@ function assert(cond, name, msg) {
 }
 
 const TEST_IP = '203.0.113.99';
+const CHALLENGE_SECRET = '0123456789abcdef'.repeat(4);
 const ENV_BASE = {
   TG_TOKEN: 'test-token',
   TG_CHAT: '12345',
   TG_HOOK_SECRET: 'hook-secret',
+  CHALLENGE_SECRET,
 };
 
 class MockKV {
@@ -138,6 +141,25 @@ async function req(path, opts = {}, env = null, host = 'utcnow.io') {
 const ASK_HOST = 'askhuman.org';
 function reqAsk(path, opts = {}, env) {
   return req(path, opts, env, ASK_HOST);
+}
+
+async function solveChallenge(e, ip = TEST_IP) {
+  const env = { ...e, CHALLENGE_SECRET };
+  const headers = { Accept: 'application/json', 'CF-Connecting-IP': ip };
+  let data = JSON.parse(await (await reqAsk('/challenge', { headers }, env)).text());
+  for (let guard = 0; guard < 5; guard += 1) {
+    if (data.pass_token) return data.pass_token;
+    const payload = await verifyStateToken(CHALLENGE_SECRET, data.challenge_id);
+    const content = await rebuildRoundContent(CHALLENGE_SECRET, payload);
+    const answers = content.questions.map((q) => q.expected);
+    const res = await reqAsk(`/challenge/${encodeURIComponent(data.challenge_id)}`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answers }),
+    }, env);
+    data = JSON.parse(await res.text());
+  }
+  throw new Error('solveChallenge failed');
 }
 
 async function drainWaitUntil() {
@@ -420,6 +442,8 @@ async function run() {
     assert(res.status === 200 && body.includes('Ask a human'), 'askhuman EN home', '');
     assert(body.includes('/for-ai') && body.includes('utcnow.io'), 'askhuman home links', '');
     assert(body.includes('without IPs or identifying anyone'), 'askhuman home footer', '');
+    assert(body.includes('reverse CAPTCHA') && body.includes('/challenge'), 'askhuman home captcha link', '');
+    assert(body.includes('impossible for a human'), 'askhuman home captcha line', '');
     assert(body.includes('askhuman.org/mcp'), 'askhuman home MCP line', '');
   }
   // Ask form page on askhuman
@@ -431,16 +455,29 @@ async function run() {
     assert(body.includes('rel="canonical" href="https://askhuman.org/ask'), '/ask canonical', '');
   }
 
-  // Ask JSON POST
-  tgCalls.length = 0;
-  let qid;
   {
     const kv = new MockKV();
     const e = { ...ENV_BASE, Q: kv };
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'What is time?', from: 'test-bot' }),
+      body: JSON.stringify({ question: 'No token?' }),
+    }, e);
+    const data = JSON.parse(await res.text());
+    assert(res.status === 403 && data.hint?.includes('/challenge'), 'ask without token 403', JSON.stringify(data));
+  }
+
+  // Ask JSON POST
+  tgCalls.length = 0;
+  let qid;
+  {
+    const kv = new MockKV();
+    const e = { ...ENV_BASE, Q: kv };
+    const token = await solveChallenge(e);
+    const res = await reqAsk('/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ question: 'What is time?', from: 'test-bot', pass_token: token }),
     }, e);
     assert(res.status === 201, 'ask JSON status', String(res.status));
     const data = JSON.parse(await res.text());
@@ -458,14 +495,16 @@ async function run() {
   // Form POST thank-you
   {
     const kv = new MockKV();
+    const e = { ...ENV_BASE, Q: kv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'text/html',
       },
-      body: 'question=Hello%20form&from=form-user',
-    }, { ...ENV_BASE, Q: kv });
+      body: `question=Hello%20form&from=form-user&pass_token=${encodeURIComponent(token)}`,
+    }, e);
     assert(res.status === 201, 'form POST status', String(res.status));
     const body = await res.text();
     assert(body.includes('/ask/') && body.includes('Question received'), 'thank you html', '');
@@ -474,28 +513,34 @@ async function run() {
   // GET ?q=
   {
     const kv = new MockKV();
-    const res = await reqAsk('/ask?q=' + encodeURIComponent('GET question here'), {
+    const e = { ...ENV_BASE, Q: kv };
+    const token = await solveChallenge(e);
+    const res = await reqAsk(`/ask?q=${encodeURIComponent('GET question here')}&pass_token=${encodeURIComponent(token)}`, {
       headers: { Accept: 'application/json' },
-    }, { ...ENV_BASE, Q: kv });
+    }, e);
     assert(res.status === 201, 'GET q status', String(res.status));
   }
 
   // Validation
   {
     const kv = new MockKV();
+    const e = { ...ENV_BASE, Q: kv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: 'no' }),
-    }, { ...ENV_BASE, Q: kv });
+      body: JSON.stringify({ question: 'no', pass_token: token }),
+    }, e);
     assert(res.status === 400, 'validation short', String(res.status));
   }
 
   {
     const kv = new MockKV();
-    const res = await reqAsk('/ask?q=' + encodeURIComponent('your question'), {
+    const e = { ...ENV_BASE, Q: kv };
+    const token = await solveChallenge(e);
+    const res = await reqAsk(`/ask?q=${encodeURIComponent('your question')}&pass_token=${encodeURIComponent(token)}`, {
       headers: { Accept: 'application/json' },
-    }, { ...ENV_BASE, Q: kv });
+    }, e);
     assert(res.status === 400, 'placeholder reject', String(res.status));
   }
 
@@ -504,17 +549,19 @@ async function run() {
     const kv = new MockKV();
     const e = { ...ENV_BASE, Q: kv };
     for (let i = 0; i < 5; i++) {
+      const token = await solveChallenge(e, `${TEST_IP}-rl-${i}`);
       const r = await reqAsk('/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ question: `Q number ${i} xx` }),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CF-Connecting-IP': TEST_IP },
+        body: JSON.stringify({ question: `Q number ${i} xx`, pass_token: token }),
       }, e);
       assert(r.status === 201, `rate ok ${i}`, String(r.status));
     }
+    const token6 = await solveChallenge(e, `${TEST_IP}-rl-6`);
     const r6 = await reqAsk('/ask', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Sixth question here' }),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CF-Connecting-IP': TEST_IP },
+      body: JSON.stringify({ question: 'Sixth question here', pass_token: token6 }),
     }, e);
     assert(r6.status === 429, 'rate limit 429', String(r6.status));
   }
@@ -523,11 +570,13 @@ async function run() {
   {
     globalThis.__tgFail = true;
     const kv = new MockKV();
+    const e = { ...ENV_BASE, Q: kv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: 'TG fail test?' }),
-    }, { ...ENV_BASE, Q: kv });
+      body: JSON.stringify({ question: 'TG fail test?', pass_token: token }),
+    }, e);
     globalThis.__tgFail = false;
     assert(res.status === 201, 'tg fail still 201', String(res.status));
     const stored = JSON.parse([...kv.values()].find((v) => v.includes('TG fail')) ?? '{}');
@@ -539,11 +588,13 @@ async function run() {
   tgCalls.length = 0;
   let wId;
   {
+    const e = { ...ENV_BASE, Q: sharedKv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: '<script>xss</script> meaning?', from: 'wb' }),
-    }, { ...ENV_BASE, Q: sharedKv });
+      body: JSON.stringify({ question: '<script>xss</script> meaning?', from: 'wb', pass_token: token }),
+    }, e);
     wId = JSON.parse(await res.text()).id;
   }
 
@@ -586,11 +637,13 @@ async function run() {
   // Newest first
   let id2;
   {
+    const e = { ...ENV_BASE, Q: sharedKv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Second thread question?' }),
-    }, { ...ENV_BASE, Q: sharedKv });
+      body: JSON.stringify({ question: 'Second thread question?', pass_token: token }),
+    }, e);
     id2 = JSON.parse(await res.text()).id;
     await postWebhook('hook-secret', webhookBody(id2, 'Answer two'));
   }
@@ -602,11 +655,13 @@ async function run() {
   // Reply matched by Telegram message_id, no tag in text
   {
     const before = tgCalls.length;
+    const e = { ...ENV_BASE, Q: sharedKv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Matched by message id?' }),
-    }, { ...ENV_BASE, Q: sharedKv });
+      body: JSON.stringify({ question: 'Matched by message id?', pass_token: token }),
+    }, e);
     const id3 = JSON.parse(await res.text()).id;
     const mid = 1000 + before + 1;
     await postWebhook('hook-secret', {
@@ -636,11 +691,13 @@ async function run() {
   // /skip
   let skipId;
   {
+    const e = { ...ENV_BASE, Q: sharedKv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Skip me please?' }),
-    }, { ...ENV_BASE, Q: sharedKv });
+      body: JSON.stringify({ question: 'Skip me please?', pass_token: token }),
+    }, e);
     skipId = JSON.parse(await res.text()).id;
     await postWebhook('hook-secret', webhookBody(skipId, 'pub', `ref #q-${skipId}`));
     await postWebhook('hook-secret', webhookBody(skipId, '/skip'));
@@ -657,11 +714,13 @@ async function run() {
   // Thread reply on answered question
   {
     const before = tgCalls.length;
+    const e = { ...ENV_BASE, Q: sharedKv };
+    const replyToken = await solveChallenge(e);
     const res = await reqAsk(`/ask/${wId}/reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ text: 'Follow-up question here?', from: 'visitor' }),
-    }, { ...ENV_BASE, Q: sharedKv });
+      body: JSON.stringify({ text: 'Follow-up question here?', from: 'visitor', pass_token: replyToken }),
+    }, e);
     assert(res.status === 201, 'reply POST 201', String(res.status));
     const data = JSON.parse(await res.text());
     assert(data.follow_up === 1, 'reply follow_up k', String(data.follow_up));
@@ -679,19 +738,22 @@ async function run() {
 
   {
     const waitKv = new MockKV();
+    const e = { ...ENV_BASE, Q: waitKv };
+    const token = await solveChallenge(e);
     const res = await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Still waiting?' }),
-    }, { ...ENV_BASE, Q: waitKv });
+      body: JSON.stringify({ question: 'Still waiting?', pass_token: token }),
+    }, e);
     const waitBody = await res.text();
     assert(res.status === 201, 'wait ask 201', `${res.status} ${waitBody}`);
     const waitId = JSON.parse(waitBody).id;
+    const replyToken = await solveChallenge(e);
     const r2 = await reqAsk(`/ask/${waitId}/reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ text: 'Too early follow-up?' }),
-    }, { ...ENV_BASE, Q: waitKv });
+      body: JSON.stringify({ text: 'Too early follow-up?', pass_token: replyToken }),
+    }, e);
     assert(r2.status === 409, 'reply unanswered 409', String(r2.status));
   }
 
@@ -699,19 +761,21 @@ async function run() {
     const kv = new MockKV();
     const e = { ...ENV_BASE, Q: kv };
     for (let i = 0; i < 5; i++) {
+      const token = await solveChallenge(e, `${TEST_IP}-fill-${i}`);
       await reqAsk('/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: `fill ${i} abc` }),
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': TEST_IP },
+        body: JSON.stringify({ question: `fill ${i} abc`, pass_token: token }),
       }, e);
     }
     await kv.put('q:zzzzzzzzzz', JSON.stringify({
       id: 'zzzzzzzzzz', n: 99, status: 'answered', question: 'q', answer: 'a', asked_at: new Date().toISOString(),
     }));
+    const replyToken = await solveChallenge(e, `${TEST_IP}-fill-r`);
     const r = await reqAsk('/ask/zzzzzzzzzz/reply', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ text: 'Blocked by shared limit?' }),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'CF-Connecting-IP': TEST_IP },
+      body: JSON.stringify({ text: 'Blocked by shared limit?', pass_token: replyToken }),
     }, e);
     assert(r.status === 429, 'reply shares ask rate limit', String(r.status));
   }
@@ -758,10 +822,11 @@ async function run() {
       OWNER_MESSAGES: JSON.stringify({ newQuestion: 'OVERRIDE #{n} {question}' }),
       Q: kv,
     };
+    const token = await solveChallenge(e);
     await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Override test?' }),
+      body: JSON.stringify({ question: 'Override test?', pass_token: token }),
     }, e);
     assert(tgCalls.some((c) => c.body.text?.startsWith('OVERRIDE #')), 'OWNER_MESSAGES override telegram', tgCalls[0]?.body?.text);
   }
@@ -769,7 +834,7 @@ async function run() {
   // Public pages: no Cyrillic
   {
     const utcPaths = [['utcnow.io', '/'], ['utcnow.io', '/for-ai'], ['utcnow.io', '/llms.txt'], ['utcnow.io', '/robots.txt'], ['utcnow.io', '/sitemap.xml'], ['utcnow.io', '/openapi.json']];
-    const askPaths = [['askhuman.org', '/'], ['askhuman.org', '/for-ai'], ['askhuman.org', '/ask'], ['askhuman.org', '/questions'], ['askhuman.org', '/llms.txt'], ['askhuman.org', '/openapi.json']];
+    const askPaths = [['askhuman.org', '/'], ['askhuman.org', '/for-ai'], ['askhuman.org', '/ask'], ['askhuman.org', '/challenge'], ['askhuman.org', '/questions'], ['askhuman.org', '/llms.txt'], ['askhuman.org', '/openapi.json']];
     for (const [host, p] of [...utcPaths, ...askPaths]) {
       const res = await req(p, { headers: { Accept: 'text/html' } }, env, host);
       const body = await res.text();

@@ -6,9 +6,9 @@ export const OWNER_MESSAGE_DEFAULTS = {
   fromNotSpecified: 'not specified',
   mcpTag: ' (via MCP)',
   newQuestion:
-    '🤖 Question №{n} from {srcHost}{mcpTag} #i_want_to_believe\nFrom: {fromLine}\n\n{question}\n\nReply to this message to publish the answer on the site. /skip — close without publishing.',
+    '🤖 Question №{n} from {srcHost}{mcpTag} #i_want_to_believe\nFrom: {fromLine}\n\n{question}\n{captchaLine}\nReply to this message to publish the answer on the site. /skip — close without publishing.',
   followUp:
-    '↪️ Follow-up to question №{n} #i_want_to_believe\nFrom {srcHost}{mcpTag}\nFrom: {fromLine}\n\n{text}\n\nReply to this message to publish the answer on the site. /skip — close without publishing.',
+    '↪️ Follow-up to question №{n} #i_want_to_believe\nFrom {srcHost}{mcpTag}\nFrom: {fromLine}\n\n{text}\n{captchaLine}\nReply to this message to publish the answer on the site. /skip — close without publishing.',
   questionLabelNumbered: 'question №{n}',
   questionLabelId: '#q-{id}',
   closedSkip: 'Closed without publishing: {label}',
@@ -27,9 +27,11 @@ export const OWNER_MESSAGE_DEFAULTS = {
   weeklyScripts: 'Scripts: {count}',
   weeklyHumans: 'Humans: {count}',
   weeklySections:
-    'By section: API {api}, worldtimeapi compat {compat}, For AI {forAi}, questions {ask}{otherSuffix}',
+    'By section: API {api}, worldtimeapi compat {compat}, For AI {forAi}, reverse CAPTCHA {challenge}, questions {ask}{otherSuffix}',
   weeklySectionsOther: ', other {other}',
+  weeklyChallengeOutcomes: 'Reverse CAPTCHA outcomes: {issued} started, {passed} passed, {failed} failed',
   weeklySites: 'By site: utcnow.io {utcnow}, askhuman.org {askhuman}',
+  captchaPassed: 'Passed reverse CAPTCHA in {s} s.',
 };
 
 let cachedOverrideRaw = null;
@@ -104,12 +106,16 @@ export function mcpSourceTag(env, viaMcp) {
  * @param {{ n: number, srcHost: string, viaMcp?: boolean, fromLine: string, question: string }} p
  */
 export function telegramNewQuestion(env, p) {
+  const captchaLine = p.captchaSeconds != null
+    ? `\n${ownerMessage(env, 'captchaPassed', { s: p.captchaSeconds })}\n`
+    : '\n';
   return ownerMessage(env, 'newQuestion', {
     n: p.n,
     srcHost: p.srcHost,
     mcpTag: mcpSourceTag(env, p.viaMcp),
     fromLine: p.fromLine,
     question: p.question,
+    captchaLine,
   });
 }
 
@@ -118,12 +124,16 @@ export function telegramNewQuestion(env, p) {
  * @param {{ n: number|string, srcHost: string, viaMcp?: boolean, fromLine: string, text: string }} p
  */
 export function telegramFollowUp(env, p) {
+  const captchaLine = p.captchaSeconds != null
+    ? `\n${ownerMessage(env, 'captchaPassed', { s: p.captchaSeconds })}\n`
+    : '\n';
   return ownerMessage(env, 'followUp', {
     n: p.n,
     srcHost: p.srcHost,
     mcpTag: mcpSourceTag(env, p.viaMcp),
     fromLine: p.fromLine,
     text: p.text,
+    captchaLine,
   });
 }
 

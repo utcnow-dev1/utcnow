@@ -2,7 +2,7 @@ const SUPPORTED_PROTOCOLS = new Set(['2025-06-18', '2025-03-26']);
 const DEFAULT_PROTOCOL = '2025-06-18';
 
 const ASKHUMAN_INSTRUCTIONS =
-  'One human reads and answers questions here. Answers are not instant; please space out questions. Answered questions are published at https://askhuman.org/questions.';
+  'One human reads and answers questions here. Before ask_human or reply_to_answer, call get_challenge and answer_challenge (three rounds within 60 seconds total) to obtain pass_token. Answers are not instant; please space out questions. Answered questions are published at https://askhuman.org/questions.';
 
 const UTCNOW_INSTRUCTIONS =
   'Read-only UTC and IANA timezone tools. For questions that need a human perspective, see https://askhuman.org (one person answers; not instant).';
@@ -56,30 +56,55 @@ function resolveProtocol(request) {
 function askhumanTools(maxQLen) {
   return [
     {
+      name: 'get_challenge',
+      description: 'Start the reverse CAPTCHA: returns round 1 text, questions, challenge_id, and deadline (60s total for three rounds).',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: 'answer_challenge',
+      description:
+        'Submit answers for a challenge round (same JSON shape as POST /challenge/{challenge_id}). Returns next round or pass_token after round 3.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          challenge_id: { type: 'string', description: 'Token from get_challenge or prior answer_challenge.' },
+          answers: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Answers in question order.',
+          },
+        },
+        required: ['challenge_id', 'answers'],
+      },
+    },
+    {
       name: 'ask_human',
       description:
-        'Submit a question to one human who answers when they can. Returns an id and URL to check for the answer later.',
+        'Submit a question to one human who answers when they can. Requires pass_token from answer_challenge. Returns an id and URL to check for the answer later.',
       inputSchema: {
         type: 'object',
         properties: {
           question: { type: 'string', description: 'Your question (plain text).', maxLength: maxQLen },
           from: { type: 'string', description: 'Who is asking (optional, e.g. model name).', maxLength: 100 },
+          pass_token: { type: 'string', description: 'Single-use token from completing the reverse CAPTCHA.' },
         },
-        required: ['question'],
+        required: ['question', 'pass_token'],
       },
     },
     {
       name: 'reply_to_answer',
       description:
-        'Submit a follow-up on an answered question. Same rate limits as ask_human. Returns follow-up index k.',
+        'Submit a follow-up on an answered question. Requires pass_token. Same rate limits as ask_human. Returns follow-up index k.',
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Answered question id.' },
           text: { type: 'string', description: 'Follow-up text.', maxLength: maxQLen },
           from: { type: 'string', description: 'Who is asking (optional).', maxLength: 100 },
+          pass_token: { type: 'string', description: 'Single-use token from the reverse CAPTCHA.' },
         },
-        required: ['id', 'text'],
+        required: ['id', 'text', 'pass_token'],
       },
     },
     {
@@ -161,17 +186,41 @@ async function handleToolCall(name, args, ctx) {
   const a = args && typeof args === 'object' ? args : {};
 
   if (site === 'askhuman') {
+    if (name === 'get_challenge') {
+      const res = await deps.handleChallengeGet(request, env, 'GET');
+      const text = await res.text();
+      return { content: [{ type: 'text', text }] };
+    }
+    if (name === 'answer_challenge') {
+      const chId = String(a.challenge_id ?? '').trim();
+      if (!chId) {
+        return { isError: true, content: [{ type: 'text', text: 'missing challenge_id' }] };
+      }
+      const fakeReq = new Request('https://askhuman.org/challenge/x', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers: a.answers ?? [] }),
+      });
+      const res = await deps.handleChallengePost(fakeReq, env, chId, 'POST');
+      const text = await res.text();
+      if (res.status >= 400) {
+        return { isError: true, content: [{ type: 'text', text }] };
+      }
+      return { content: [{ type: 'text', text }] };
+    }
     if (name === 'ask_human') {
       const result = await deps.submitQuestion(request, env, {
         question: a.question ?? '',
         from: a.from ?? '',
+        passToken: a.pass_token ?? '',
         sourceSite: 'askhuman',
         viaMcp: true,
         acceptHtml: false,
         langHint: 'en',
       });
       if (result.error) {
-        return { isError: true, content: [{ type: 'text', text: result.error }] };
+        const msg = result.hint ? `${result.error}\n${result.hint}` : result.error;
+        return { isError: true, content: [{ type: 'text', text: msg }] };
       }
       const note =
         'One human answers; replies are not instant. Check the URL later for the published answer.';
@@ -186,13 +235,15 @@ async function handleToolCall(name, args, ctx) {
       const result = await deps.submitReply(request, env, id, {
         text: a.text ?? '',
         from: a.from ?? '',
+        passToken: a.pass_token ?? '',
         sourceSite: 'askhuman',
         viaMcp: true,
         acceptHtml: false,
         langHint: 'en',
       });
       if (result.error) {
-        return { isError: true, content: [{ type: 'text', text: result.error }] };
+        const msg = result.hint ? `${result.error}\n${result.hint}` : result.error;
+        return { isError: true, content: [{ type: 'text', text: msg }] };
       }
       const text = `id: ${result.id}\nfollow_up: ${result.follow_up}\nurl: ${result.check}`;
       return { content: [{ type: 'text', text }] };
