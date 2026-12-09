@@ -278,6 +278,14 @@ ok(normalizeAnswer('Mira.') === 'mira', 'normalize name', '');
     body: JSON.stringify({ answers }),
   }, env)).text());
   ok(r2.round === 2, 'round chaining to 2', String(r2.round));
+  ok(String(r1.answer_format).includes('"answers"'), 'answer_format names the answers field', r1.answer_format);
+  const content2 = await rebuildRoundContent(SECRET, await verifyStateToken(SECRET, r2.challenge_id));
+  const r3 = JSON.parse(await (await req(`/challenge/${encodeURIComponent(r2.challenge_id)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(content2.questions.map((q) => q.expected)),
+  }, env)).text());
+  ok(r3.round === 3, 'bare JSON array of answers accepted', JSON.stringify(r3).slice(0, 120));
   const forged = await signStateToken(SECRET, { n: 'skip-test', i: Date.now(), r: 3, d: '' });
   const skip = await submitChallengeAnswers(env, forged, ['1', '2', '3'], Date.now());
   ok(!skip.ok, 'cannot skip to round 3 with empty digest', JSON.stringify(skip.body));

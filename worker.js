@@ -674,7 +674,7 @@ async function handleChallengePost(request, env, challengeId, method) {
   let answers;
   try {
     const payload = await request.json();
-    answers = payload.answers;
+    answers = Array.isArray(payload) ? payload : payload?.answers;
   } catch {
     return json({ error: 'invalid JSON' }, 400, 'no-store', method);
   }

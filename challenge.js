@@ -130,7 +130,7 @@ export function roundPayload(challengeId, round, rounds, issuedAt, nowMs, conten
     seconds_left: secondsLeft,
     text: content.text,
     questions: content.questions.map(({ n, q }) => ({ n, q })),
-    answer_format: 'JSON array of strings in question order; integers as digits.',
+    answer_format: 'POST JSON {"answers": ["...", "...", "..."]}: one string per question, in question order; integers as digits.',
     submit: `POST /challenge/${challengeId}`,
   };
 }
