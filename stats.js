@@ -1,4 +1,4 @@
-import { ownerLang } from './owner-messages.js';
+import { ownerTemplates, renderOwnerMessage } from './owner-messages.js';
 
 const STATS_PREFIX = 'st:';
 const STATS_TTL = 120 * 86400;
@@ -172,7 +172,7 @@ export function pathGroup(pathname, hostname) {
     return 'for_ai';
   }
 
-  if (path === '/ask' || path.startsWith('/ask/') || path === '/ru/ask'
+  if (path === '/ask' || path.startsWith('/ask/')
     || path === '/questions' || path === '/questions.json' || path.startsWith('/questions/')) {
     return 'ask';
   }
@@ -370,21 +370,21 @@ export function formatBotList(bots, categories) {
   return ` (${top})`;
 }
 
-function formatDateShort(isoDate, lang) {
+function formatDateShort(isoDate) {
   const [y, m, d] = isoDate.split('-');
-  if (lang === 'ru') return `${d}.${m}`;
   return `${m}/${d}`;
 }
 
 /**
  * @param {string[]} dayKeys ISO dates YYYY-MM-DD, sorted
- * @param {'en'|'ru'} [lang]
+ * @param {object} [env]
  */
-export function formatWeeklySummary(dayKeys, mergedDays, lang = 'en') {
+export function formatWeeklySummary(dayKeys, mergedDays, env = {}) {
   const { totals, groups, bots } = sumCategoryTotals(mergedDays);
+  const t = ownerTemplates(env);
 
-  const from = formatDateShort(dayKeys[0], lang);
-  const to = formatDateShort(dayKeys[dayKeys.length - 1], lang);
+  const from = formatDateShort(dayKeys[0]);
+  const to = formatDateShort(dayKeys[dayKeys.length - 1]);
 
   let hostUtcnow = 0;
   let hostAskhuman = 0;
@@ -394,29 +394,25 @@ export function formatWeeklySummary(dayKeys, mergedDays, lang = 'en') {
     hostAskhuman += h.askhuman;
   }
 
-  if (lang === 'ru') {
-    const lines = [
-      `utcnow.io + askhuman.org за неделю (${from}–${to}):`,
-      `ИИ-краулеры: ${totals.ai_crawler}${formatBotList(bots.ai_crawler)}`,
-      `ИИ-ассистенты по запросу людей: ${totals.ai_assistant}${formatBotList(bots.ai_assistant)}`,
-      `Поисковики: ${totals.search_bot}`,
-      `Скрипты: ${totals.script}`,
-      `Люди: ${totals.human}`,
-      `По разделам: API ${groups.api}, совместимость worldtimeapi ${groups.compat}, «Для ИИ» ${groups.for_ai}, вопросы ${groups.ask}${groups.other ? `, прочее ${groups.other}` : ''}`,
-      `По сайтам: utcnow.io ${hostUtcnow}, askhuman.org ${hostAskhuman}`,
-    ];
-    return lines.join('\n');
-  }
+  const otherSuffix = groups.other
+    ? renderOwnerMessage(t.weeklySectionsOther, { other: groups.other })
+    : '';
 
   const lines = [
-    `utcnow.io + askhuman.org for the week (${from}–${to}):`,
-    `AI crawlers: ${totals.ai_crawler}${formatBotList(bots.ai_crawler)}`,
-    `AI assistants (human-initiated): ${totals.ai_assistant}${formatBotList(bots.ai_assistant)}`,
-    `Search bots: ${totals.search_bot}`,
-    `Scripts: ${totals.script}`,
-    `Humans: ${totals.human}`,
-    `By section: API ${groups.api}, worldtimeapi compat ${groups.compat}, For AI ${groups.for_ai}, questions ${groups.ask}${groups.other ? `, other ${groups.other}` : ''}`,
-    `By site: utcnow.io ${hostUtcnow}, askhuman.org ${hostAskhuman}`,
+    renderOwnerMessage(t.weeklyHeader, { from, to }),
+    renderOwnerMessage(t.weeklyAiCrawlers, { count: totals.ai_crawler, botList: formatBotList(bots.ai_crawler) }),
+    renderOwnerMessage(t.weeklyAiAssistants, { count: totals.ai_assistant, botList: formatBotList(bots.ai_assistant) }),
+    renderOwnerMessage(t.weeklySearchBots, { count: totals.search_bot }),
+    renderOwnerMessage(t.weeklyScripts, { count: totals.script }),
+    renderOwnerMessage(t.weeklyHumans, { count: totals.human }),
+    renderOwnerMessage(t.weeklySections, {
+      api: groups.api,
+      compat: groups.compat,
+      forAi: groups.for_ai,
+      ask: groups.ask,
+      otherSuffix,
+    }),
+    renderOwnerMessage(t.weeklySites, { utcnow: hostUtcnow, askhuman: hostAskhuman }),
   ];
   return lines.join('\n');
 }
@@ -440,7 +436,7 @@ export async function runWeeklySummary(kv, env, sendTelegram) {
   const today = new Date().toISOString().slice(0, 10);
   await flushStatsBuffer(kv);
   const { keys, merged } = await loadWeekStats(kv, today);
-  const text = formatWeeklySummary(keys, merged, ownerLang(env));
+  const text = formatWeeklySummary(keys, merged, env);
   if (sendTelegram && env.TG_TOKEN && env.TG_CHAT) {
     await sendTelegram(env, {
       chat_id: env.TG_CHAT,

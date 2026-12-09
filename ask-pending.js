@@ -1,5 +1,5 @@
 import { flushStatsBuffer, runWeeklySummary } from './stats.js';
-import { backupCaption, formatStaleReminder, ownerLang } from './owner-messages.js';
+import { backupCaption, formatStaleReminder } from './owner-messages.js';
 
 export { formatStaleReminder };
 
@@ -166,7 +166,7 @@ export async function runScheduledJob(kv, env, deps, now = new Date()) {
 
   const pending = await pendingLoad(kv);
   const stale = stalePendingItems(pending, now.getTime());
-  const reminderText = formatStaleReminder(stale, ownerLang(env));
+  const reminderText = formatStaleReminder(stale, env);
   if (reminderText && sendTelegram && env.TG_TOKEN && env.TG_CHAT) {
     await sendTelegram(env, {
       chat_id: env.TG_CHAT,

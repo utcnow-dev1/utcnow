@@ -1,20 +1,102 @@
-/** @returns {'en'|'ru'} */
-export function ownerLang(env) {
-  const l = env?.OWNER_LANG ?? 'en';
-  return l === 'ru' ? 'ru' : 'en';
+/**
+ * Owner-facing Telegram strings (English defaults). Override any key via env.OWNER_MESSAGES JSON.
+ */
+
+export const OWNER_MESSAGE_DEFAULTS = {
+  fromNotSpecified: 'not specified',
+  mcpTag: ' (via MCP)',
+  newQuestion:
+    '🤖 Question №{n} from {srcHost}{mcpTag} #i_want_to_believe\nFrom: {fromLine}\n\n{question}\n\nReply to this message to publish the answer on the site. /skip — close without publishing.',
+  followUp:
+    '↪️ Follow-up to question №{n} #i_want_to_believe\nFrom {srcHost}{mcpTag}\nFrom: {fromLine}\n\n{text}\n\nReply to this message to publish the answer on the site. /skip — close without publishing.',
+  questionLabelNumbered: 'question №{n}',
+  questionLabelId: '#q-{id}',
+  closedSkip: 'Closed without publishing: {label}',
+  closedSkipFollowUp: 'Closed without publishing: {label}, follow-up {k}',
+  published: 'Published ({label}): {url}',
+  publishedFollowUp: 'Published (question №{n}, follow-up {k}): {url}',
+  staleReminder:
+    '⏳ Unanswered for 3+ days: {parts}\nReply to the original message or /skip.',
+  staleItemSuffixFollowUp: ', follow-up',
+  staleDayWord: 'days',
+  backupCaption: 'Backup of questions and answers: {count} records.',
+  weeklyHeader: 'utcnow.io + askhuman.org for the week ({from}–{to}):',
+  weeklyAiCrawlers: 'AI crawlers: {count}{botList}',
+  weeklyAiAssistants: 'AI assistants (human-initiated): {count}{botList}',
+  weeklySearchBots: 'Search bots: {count}',
+  weeklyScripts: 'Scripts: {count}',
+  weeklyHumans: 'Humans: {count}',
+  weeklySections:
+    'By section: API {api}, worldtimeapi compat {compat}, For AI {forAi}, questions {ask}{otherSuffix}',
+  weeklySectionsOther: ', other {other}',
+  weeklySites: 'By site: utcnow.io {utcnow}, askhuman.org {askhuman}',
+};
+
+let cachedOverrideRaw = null;
+/** @type {Record<string, string>|null} */
+let cachedTemplates = null;
+
+/**
+ * @param {object} env
+ * @returns {Record<string, string>}
+ */
+export function ownerTemplates(env) {
+  const raw = env?.OWNER_MESSAGES;
+  if (raw === cachedOverrideRaw && cachedTemplates) return cachedTemplates;
+  cachedOverrideRaw = raw ?? null;
+  const merged = { ...OWNER_MESSAGE_DEFAULTS };
+  if (raw && typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const [key, val] of Object.entries(parsed)) {
+          if (typeof val === 'string' && key in OWNER_MESSAGE_DEFAULTS) {
+            merged[key] = val;
+          }
+        }
+      }
+    } catch {
+      /* keep defaults */
+    }
+  }
+  cachedTemplates = merged;
+  return merged;
 }
 
-function pick(lang, en, ru) {
-  return lang === 'ru' ? ru : en;
+/** Reset parse cache (tests). */
+export function resetOwnerMessageCache() {
+  cachedOverrideRaw = null;
+  cachedTemplates = null;
+}
+
+/**
+ * @param {string} template
+ * @param {Record<string, string|number>} vars
+ */
+export function renderOwnerMessage(template, vars) {
+  let out = template;
+  for (const [key, val] of Object.entries(vars)) {
+    out = out.split(`{${key}}`).join(String(val));
+  }
+  return out;
+}
+
+/**
+ * @param {object} env
+ * @param {keyof typeof OWNER_MESSAGE_DEFAULTS} key
+ * @param {Record<string, string|number>} vars
+ */
+export function ownerMessage(env, key, vars = {}) {
+  return renderOwnerMessage(ownerTemplates(env)[key] ?? OWNER_MESSAGE_DEFAULTS[key], vars);
 }
 
 export function fromNotSpecified(env) {
-  return pick(ownerLang(env), 'not specified', 'не указано');
+  return ownerMessage(env, 'fromNotSpecified');
 }
 
 export function mcpSourceTag(env, viaMcp) {
   if (!viaMcp) return '';
-  return pick(ownerLang(env), ' (via MCP)', ' (через MCP)');
+  return ownerMessage(env, 'mcpTag');
 }
 
 /**
@@ -22,12 +104,13 @@ export function mcpSourceTag(env, viaMcp) {
  * @param {{ n: number, srcHost: string, viaMcp?: boolean, fromLine: string, question: string }} p
  */
 export function telegramNewQuestion(env, p) {
-  const lang = ownerLang(env);
-  const mcpTag = mcpSourceTag(env, p.viaMcp);
-  if (lang === 'ru') {
-    return `🤖 Вопрос №${p.n} с ${p.srcHost}${mcpTag} #i_want_to_believe\nОт: ${p.fromLine}\n\n${p.question}\n\nОтветь реплаем на это сообщение — ответ опубликуется на сайте. /skip — закрыть без публикации.`;
-  }
-  return `🤖 Question №${p.n} from ${p.srcHost}${mcpTag} #i_want_to_believe\nFrom: ${p.fromLine}\n\n${p.question}\n\nReply to this message to publish the answer on the site. /skip — close without publishing.`;
+  return ownerMessage(env, 'newQuestion', {
+    n: p.n,
+    srcHost: p.srcHost,
+    mcpTag: mcpSourceTag(env, p.viaMcp),
+    fromLine: p.fromLine,
+    question: p.question,
+  });
 }
 
 /**
@@ -35,81 +118,62 @@ export function telegramNewQuestion(env, p) {
  * @param {{ n: number|string, srcHost: string, viaMcp?: boolean, fromLine: string, text: string }} p
  */
 export function telegramFollowUp(env, p) {
-  const lang = ownerLang(env);
-  const mcpTag = mcpSourceTag(env, p.viaMcp);
-  if (lang === 'ru') {
-    return `↪️ Продолжение к вопросу №${p.n} #i_want_to_believe\nС ${p.srcHost}${mcpTag}\nОт: ${p.fromLine}\n\n${p.text}\n\nОтветь реплаем на это сообщение — ответ опубликуется на сайте. /skip — закрыть без публикации.`;
-  }
-  return `↪️ Follow-up to question №${p.n} #i_want_to_believe\nFrom ${p.srcHost}${mcpTag}\nFrom: ${p.fromLine}\n\n${p.text}\n\nReply to this message to publish the answer on the site. /skip — close without publishing.`;
+  return ownerMessage(env, 'followUp', {
+    n: p.n,
+    srcHost: p.srcHost,
+    mcpTag: mcpSourceTag(env, p.viaMcp),
+    fromLine: p.fromLine,
+    text: p.text,
+  });
 }
 
 /**
  * @param {object} env
- * @param {{ n?: number, id: string }} rec
+ * @param {{ n?: number }} rec
  * @param {string} id
  */
 export function questionLabel(env, rec, id) {
-  const lang = ownerLang(env);
   if (rec.n) {
-    return lang === 'ru' ? `вопрос №${rec.n}` : `question №${rec.n}`;
+    return ownerMessage(env, 'questionLabelNumbered', { n: rec.n });
   }
-  return `#q-${id}`;
+  return ownerMessage(env, 'questionLabelId', { id });
 }
 
 export function telegramClosedSkip(env, label, followUpK = null) {
-  const lang = ownerLang(env);
   if (followUpK != null) {
-    return lang === 'ru'
-      ? `Закрыто без публикации: ${label}, продолжение ${followUpK}`
-      : `Closed without publishing: ${label}, follow-up ${followUpK}`;
+    return ownerMessage(env, 'closedSkipFollowUp', { label, k: followUpK });
   }
-  return lang === 'ru'
-    ? `Закрыто без публикации: ${label}`
-    : `Closed without publishing: ${label}`;
+  return ownerMessage(env, 'closedSkip', { label });
 }
 
 /** @param {object} env @param {number} recN @param {number} followUpK @param {string} id */
 export function telegramPublishedFollowUp(env, recN, followUpK, id) {
   const url = `https://askhuman.org/ask/${id}`;
-  const lang = ownerLang(env);
-  if (lang === 'ru') {
-    return `Опубликовано (вопрос №${recN}, продолжение ${followUpK}): ${url}`;
-  }
-  return `Published (question №${recN}, follow-up ${followUpK}): ${url}`;
+  return ownerMessage(env, 'publishedFollowUp', { n: recN, k: followUpK, url });
 }
 
 export function telegramPublished(env, label, id) {
   const url = `https://askhuman.org/ask/${id}`;
-  const lang = ownerLang(env);
-  return lang === 'ru'
-    ? `Опубликовано (${label}): ${url}`
-    : `Published (${label}): ${url}`;
+  return ownerMessage(env, 'published', { label, url });
 }
 
 /**
+ * @param {object} env
  * @param {Array<{n:number,days:number,k?:number|null}>} items
- * @param {'en'|'ru'} [lang]
  */
-export function formatStaleReminder(items, lang = 'en') {
+export function formatStaleReminder(items, env) {
   if (!items.length) return null;
   const REMINDER_MAX = 20;
+  const t = ownerTemplates(env);
+  const suffixTpl = t.staleItemSuffixFollowUp;
+  const dayWord = t.staleDayWord;
   const parts = items.slice(0, REMINDER_MAX).map((x) => {
-    const suffix = x.k != null
-      ? (lang === 'ru' ? ', продолжение' : ', follow-up')
-      : '';
-    const dayWord = lang === 'ru' ? 'дн.' : 'days';
+    const suffix = x.k != null ? suffixTpl : '';
     return `№${x.n} (${x.days} ${dayWord}${suffix})`;
   });
-  if (lang === 'ru') {
-    return `⏳ Без ответа больше 3 дней: ${parts.join(', ')}\nОтветь реплаем на исходное сообщение или /skip.`;
-  }
-  return `⏳ Unanswered for 3+ days: ${parts.join(', ')}\nReply to the original message or /skip.`;
+  return renderOwnerMessage(t.staleReminder, { parts: parts.join(', ') });
 }
 
 export function backupCaption(env, count) {
-  const lang = ownerLang(env);
-  if (lang === 'ru') {
-    return `Резервная копия вопросов и ответов: ${count} шт.`;
-  }
-  return `Backup of questions and answers: ${count} records.`;
+  return ownerMessage(env, 'backupCaption', { count });
 }

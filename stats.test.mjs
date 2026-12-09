@@ -137,7 +137,7 @@ ok(summary.includes('API 20'), 'summary api total', summary);
 ok(summary.includes('worldtimeapi compat 4'), 'summary compat en', summary);
 ok(summary.includes('For AI 2'), 'summary for_ai en', summary);
 
-const summaryRu = formatWeeklySummary(
+const summaryCustom = formatWeeklySummary(
   ['2025-12-01', '2025-12-07'],
   [
     {
@@ -151,10 +151,9 @@ const summaryRu = formatWeeklySummary(
       bots: { ai_crawler: { GPTBot: 12, ClaudeBot: 5 }, ai_assistant: { 'ChatGPT-User': 3 } },
     },
   ],
-  'ru',
+  { OWNER_MESSAGES: JSON.stringify({ weeklyHeader: 'WEEK {from}-{to}' }) },
 );
-ok(summaryRu.includes('utcnow.io + askhuman.org за неделю (01.12–07.12)'), 'summary header ru', summaryRu);
-ok(summaryRu.includes('ИИ-краулеры: 12'), 'summary crawlers ru', summaryRu);
+ok(summaryCustom.startsWith('WEEK 12/01-12/07'), 'summary OWNER_MESSAGES override', summaryCustom);
 
 const totals = sumCategoryTotals([parsed]);
 ok(totals.totals.ai_crawler === 1, 'sum totals', '');

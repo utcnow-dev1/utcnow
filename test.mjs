@@ -152,7 +152,7 @@ function webhookBody(id, text, replyText) {
       chat: { id: 12345 },
       text,
       reply_to_message: {
-        text: replyText ?? `🤖 Вопрос с utcnow.io #q-${id}\nОт: тест`,
+        text: replyText ?? `🤖 Question from utcnow.io #q-${id}\nFrom: test`,
       },
     },
   };
@@ -206,31 +206,37 @@ async function run() {
 
   const CYRILLIC = /[\u0400-\u04FF]/;
 
-  // /ru/ -> 301 /
+  const LANG = 'xx';
+
   {
-    const res = await req('/ru/', { headers: { Accept: 'text/html' } }, env);
-    assert(res.status === 301, '/ru/ 301', String(res.status));
-    assert(res.headers.get('location') === '/', '/ru/ location', res.headers.get('location'));
+    const res = await req(`/${LANG}/`, { headers: { Accept: 'text/html' } }, env);
+    assert(res.status === 301, 'lang prefix home 301', String(res.status));
+    assert(res.headers.get('location') === '/', 'lang prefix home location', res.headers.get('location'));
   }
 
   {
-    const res = await req('/ru', { headers: { Accept: 'text/html' } }, env);
-    assert(res.status === 301 && res.headers.get('location') === '/', '/ru 301', res.headers.get('location'));
+    const res = await req(`/${LANG}`, { headers: { Accept: 'text/html' } }, env);
+    assert(res.status === 301 && res.headers.get('location') === '/', 'lang prefix trailing 301', res.headers.get('location'));
   }
 
   {
-    const res = await req('/ru/for-ai', {}, env);
-    assert(res.status === 301 && res.headers.get('location') === '/for-ai', '/ru/for-ai 301', res.headers.get('location'));
+    const res = await req(`/${LANG}/for-ai`, {}, env);
+    assert(res.status === 301 && res.headers.get('location') === '/for-ai', 'lang prefix for-ai 301', res.headers.get('location'));
   }
 
   {
-    const res = await req('/ru/ask', { method: 'POST' }, env, 'askhuman.org');
-    assert(res.status === 308 && res.headers.get('location') === '/ask', '/ru/ask POST 308', res.headers.get('location'));
+    const res = await req(`/${LANG}/ask`, { method: 'POST' }, env, 'askhuman.org');
+    assert(res.status === 308 && res.headers.get('location') === '/ask', 'lang prefix ask POST 308', res.headers.get('location'));
   }
 
   {
-    const res = await req('/ru/ask?q=hello', {}, env, 'askhuman.org');
-    assert(res.status === 308 && res.headers.get('location')?.startsWith('/ask?'), '/ru/ask query 308', res.headers.get('location'));
+    const res = await req(`/${LANG}/ask?q=hello`, {}, env, 'askhuman.org');
+    assert(res.status === 308 && res.headers.get('location')?.startsWith('/ask?'), 'lang prefix ask query 308', res.headers.get('location'));
+  }
+
+  {
+    const res = await req('/tg/hook-secret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, env);
+    assert(res.status !== 301 && res.status !== 308, 'tg webhook not lang-redirected', String(res.status));
   }
 
   // HEAD /now
@@ -744,17 +750,20 @@ async function run() {
     assert((await res.text()).includes('href="https://utcnow.io/"'), 'dateapi canonical', '');
   }
 
-  // OWNER_LANG=ru owner Telegram texts
   {
     tgCalls.length = 0;
     const kv = new MockKV();
-    const e = { ...ENV_BASE, OWNER_LANG: 'ru', Q: kv };
+    const e = {
+      ...ENV_BASE,
+      OWNER_MESSAGES: JSON.stringify({ newQuestion: 'OVERRIDE #{n} {question}' }),
+      Q: kv,
+    };
     await reqAsk('/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question: 'Russian owner lang?' }),
+      body: JSON.stringify({ question: 'Override test?' }),
     }, e);
-    assert(tgCalls.some((c) => /Вопрос №\d+ с askhuman\.org/.test(c.body.text ?? '')), 'OWNER_LANG ru telegram', tgCalls[0]?.body?.text);
+    assert(tgCalls.some((c) => c.body.text?.startsWith('OVERRIDE #')), 'OWNER_MESSAGES override telegram', tgCalls[0]?.body?.text);
   }
 
   // Public pages: no Cyrillic

@@ -100,13 +100,33 @@ const ENDPOINTS = [
 
 const VISIT_COUNT_NOTE_EN = 'We count visits by category (AI crawlers, AI assistants, scripts, browsers) and by bot name, without IPs or identifying anyone.';
 
+const LANG_PREFIX_RESERVED = new Set(['tg']);
+
+/** Paths that must not be treated as obsolete two-letter locale prefixes. */
+function isExistingRoute(path) {
+  if (path === '/tg' || path.startsWith('/tg/')) return true;
+  if (ENDPOINTS.includes(path)) return true;
+  if (path === '/favicon.ico' || path === '/favicon.svg') return true;
+  if (path === '/BingSiteAuth.xml') return true;
+  if (/^\/[a-f0-9]{32}\.txt$/i.test(path)) return true;
+  if (matchNow(path) !== null) return true;
+  if (path === '/now.txt' || path === '/unix' || path === '/timezones') return true;
+  if (path === '/ask' || path.startsWith('/ask/')) return true;
+  if (path === '/questions' || path === '/questions.json' || path.startsWith('/questions/')) return true;
+  if (worldTimeApi(path, null, 0)) return true;
+  return false;
+}
+
 /** @returns {{ target: string, status: number, preserveSearch: boolean }|null} */
-function redirectRuPath(path) {
-  if (path === '/ru') return { target: '/', status: 301, preserveSearch: false };
-  if (path === '/ru/for-ai') return { target: '/for-ai', status: 301, preserveSearch: false };
-  if (path === '/ru/ask') return { target: '/ask', status: 308, preserveSearch: true };
-  if (path.startsWith('/ru/')) return { target: '/', status: 301, preserveSearch: false };
-  return null;
+export function redirectLangPrefix(path) {
+  const m = path.match(/^\/([a-z]{2})(?:\/(.*))?$/);
+  if (!m) return null;
+  if (LANG_PREFIX_RESERVED.has(m[1])) return null;
+  if (isExistingRoute(path)) return null;
+  const rest = m[2] ?? '';
+  const target = rest ? `/${rest}` : '/';
+  const status = target === '/ask' || target.startsWith('/ask/') ? 308 : 301;
+  return { target, status, preserveSearch: true };
 }
 
 const PLACEHOLDER_Q = 'your question';
@@ -1333,10 +1353,10 @@ export default {
     const site = resolveSite(url.hostname);
     const path = normalizePath(url.pathname);
 
-    const ruRedir = redirectRuPath(path);
-    if (ruRedir) {
-      const loc = ruRedir.preserveSearch ? `${ruRedir.target}${url.search}` : ruRedir.target;
-      return redirectResponse(loc, ruRedir.status, method);
+    const langRedir = redirectLangPrefix(path);
+    if (langRedir) {
+      const loc = langRedir.preserveSearch ? `${langRedir.target}${url.search}` : langRedir.target;
+      return redirectResponse(loc, langRedir.status, method);
     }
 
     if (env.Q) {

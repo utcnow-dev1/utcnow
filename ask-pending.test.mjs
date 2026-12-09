@@ -74,10 +74,11 @@ async function run() {
     ];
     const stale = stalePendingItems(list, now);
     assert(stale.length === 3 && stale[0].n === 1, 'stale 3-day filter', JSON.stringify(stale));
-    const text = formatStaleReminder(stale, 'en');
-    assert(text?.includes('№1 (9 days') && text.includes('follow-up'), 'stale reminder text en', text);
-    assert(formatStaleReminder(stale, 'ru')?.includes('продолжение'), 'stale reminder text ru', '');
-    assert(formatStaleReminder([]) === null, 'no stale no text', '');
+    const text = formatStaleReminder(stale, {});
+    assert(text?.includes('№1 (9 days') && text.includes('follow-up'), 'stale reminder text', text);
+    const custom = formatStaleReminder(stale, { OWNER_MESSAGES: JSON.stringify({ staleDayWord: 'd' }) });
+    assert(custom?.includes('9 d'), 'stale OWNER_MESSAGES override', custom);
+    assert(formatStaleReminder([], {}) === null, 'no stale no text', '');
   }
 
   {
@@ -139,12 +140,12 @@ async function run() {
 
     await pendingAdd(kv, { id: 'old', k: null, n: 9, at: '2020-01-01T00:00:00Z' });
     let tgTexts = [];
-    await runScheduledJob(kv, { TG_TOKEN: 't', TG_CHAT: '1', OWNER_LANG: 'ru' }, {
+    await runScheduledJob(kv, { TG_TOKEN: 't', TG_CHAT: '1', OWNER_MESSAGES: JSON.stringify({ staleReminder: 'STALE:{parts}' }) }, {
       sendTelegram: async (_e, p) => { tgTexts.push(p.text); },
       sendTelegramDocument: async () => {},
       runWeeklySummary: async () => '',
     }, tuesday);
-    assert(tgTexts.some((t) => t?.includes('Без ответа')), 'stale sends telegram ru', tgTexts.join('|'));
+    assert(tgTexts.some((t) => t?.startsWith('STALE:')), 'stale sends telegram override', tgTexts.join('|'));
   }
 
   console.log(`\n--- ask-pending: ${passed} passed, ${failed} failed ---`);
