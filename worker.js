@@ -56,6 +56,7 @@ import {
 const CANONICAL_UTCNOW = 'https://utcnow.io';
 const GLAMA_CLAIMS = {
   'utcnow.io': 'glama_claim_2FERml9rHZQ-ZoROAeR2l5e--CJCPljy',
+  'askhuman.org': 'glama_claim_2FERml9rHZQ-ZoROAeR2l5e--CJCPljy',
 };
 const CANONICAL_ASKHUMAN = 'https://askhuman.org';
 const CANONICAL = CANONICAL_UTCNOW;
