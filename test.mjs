@@ -803,6 +803,14 @@ async function run() {
     assert(res3.status === 301 && res3.headers.get('location') === 'https://dateapi.org/now?tz=UTC', 'www dateapi 301', res3.headers.get('location'));
   }
 
+  {
+    const res = await req('/mcp/.well-known/glama.json', {}, env, 'utcnow.io');
+    const j = await res.json();
+    assert(res.status === 200 && j.claim?.startsWith('glama_claim_') && j.$schema === 'https://glama.ai/mcp/schemas/connector.json', 'glama claim utcnow', String(res.status));
+    const res2 = await req('/mcp/.well-known/glama.json', {}, env, 'dateapi.org');
+    assert(res2.status === 404, 'glama claim only on claimed host', String(res2.status));
+  }
+
   // POST elsewhere 405
   {
     const res = await req('/now', { method: 'POST' }, env);

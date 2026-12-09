@@ -54,6 +54,9 @@ import {
 } from './owner-messages.js';
 
 const CANONICAL_UTCNOW = 'https://utcnow.io';
+const GLAMA_CLAIMS = {
+  'utcnow.io': 'glama_claim_2FERml9rHZQ-ZoROAeR2l5e--CJCPljy',
+};
 const CANONICAL_ASKHUMAN = 'https://askhuman.org';
 const CANONICAL = CANONICAL_UTCNOW;
 
@@ -1589,6 +1592,16 @@ export default {
 
     const site = resolveSite(url.hostname);
     const path = normalizePath(url.pathname);
+
+    if (path === '/mcp/.well-known/glama.json' && (method === 'GET' || method === 'HEAD')) {
+      const claim = GLAMA_CLAIMS[url.hostname.toLowerCase()];
+      if (claim) {
+        const body = JSON.stringify({ $schema: 'https://glama.ai/mcp/schemas/connector.json', claim }, null, 2);
+        return new Response(method === 'HEAD' ? null : body, {
+          headers: { ...baseHeaders('public, max-age=300'), 'Content-Type': 'application/json; charset=utf-8' },
+        });
+      }
+    }
 
     const langRedir = redirectLangPrefix(path);
     if (langRedir) {
