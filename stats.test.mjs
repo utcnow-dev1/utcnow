@@ -151,6 +151,7 @@ const kvD1 = new MockKV();
 const db = new MockD1();
 const envD1 = { Q: kvD1, DB: db };
 recordVisit(envD1, null, 'GPTBot/1.0', '/now', 'utcnow.io');
+recordVisit(envD1, null, 'uptime-monitor (owner)', '/now', 'utcnow.io');
 await flushStatsBuffer(envD1);
 const d1Day = await loadDayStats(envD1, day);
 ok(d1Day.category.ai_crawler?.api === 1, 'record visit d1', JSON.stringify(d1Day.category));

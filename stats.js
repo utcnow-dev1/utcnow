@@ -482,6 +482,7 @@ export async function flushStatsBuffer(env) {
  * Record one visit. Does not store UA or IP.
  */
 export function recordVisit(env, ctx, ua, pathname, hostname) {
+  if (String(ua ?? '').startsWith('uptime-monitor')) return;
   const resolved = resolveEnv(env);
   const group = pathGroup(pathname, hostname);
   if (!group) return;
