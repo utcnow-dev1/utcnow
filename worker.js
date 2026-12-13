@@ -143,7 +143,7 @@ const ENDPOINTS = [
   '/llms.txt', '/robots.txt', '/sitemap.xml', '/mcp', '/openapi.json',
 ];
 
-const VISIT_COUNT_NOTE_EN = 'We count visits by category (AI crawlers, AI assistants, scripts, browsers) and by bot name, without IPs or identifying anyone.';
+const VISIT_COUNT_NOTE_EN = 'We count visits by category (AI crawlers, AI assistants, scripts, browsers) and by bot or client name, without IPs or identifying anyone.';
 
 const LANG_PREFIX_RESERVED = new Set(['tg']);
 

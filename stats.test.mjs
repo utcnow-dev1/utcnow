@@ -158,6 +158,15 @@ ok(d1Day.category.ai_crawler?.api === 1, 'record visit d1', JSON.stringify(d1Day
 ok(d1Day.bots.ai_crawler.GPTBot === 1, 'record visit d1 bot', '');
 ok(d1Day.hosts.utcnow === 1, 'record visit d1 host', '');
 
+recordVisit(envD1, null, 'python-requests/2.31', '/now', 'utcnow.io');
+recordVisit(envD1, null, 'python-requests/2.31', '/now', 'utcnow.io');
+recordVisit(envD1, null, 'Mozilla/5.0', '/', 'askhuman.org');
+await flushStatsBuffer(envD1);
+const uaRows = [...db.stats.entries()].filter(([k]) => k.split('\0')[1] === 'ua:script');
+ok(uaRows.length === 1 && uaRows[0][0].endsWith('api python-requests/2.31') && uaRows[0][1] === 2, 'script ua counted per string', JSON.stringify(uaRows));
+const d1DayAfter = await loadDayStats(envD1, day);
+ok(d1DayAfter.hosts.utcnow === 3, 'ua rows do not break day stats', JSON.stringify(d1DayAfter.hosts));
+
 resetStatsBuffer();
 const kvMerge = new MockKV();
 const dbMerge = new MockD1();

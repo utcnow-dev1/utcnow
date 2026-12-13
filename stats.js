@@ -479,7 +479,7 @@ export async function flushStatsBuffer(env) {
 }
 
 /**
- * Record one visit. Does not store UA or IP.
+ * Record one visit. Never stores IP; for non-browser clients only, counts per truncated user-agent string.
  */
 export function recordVisit(env, ctx, ua, pathname, hostname) {
   if (String(ua ?? '').startsWith('uptime-monitor')) return;
@@ -499,6 +499,10 @@ export function recordVisit(env, ctx, ua, pathname, hostname) {
     ];
     if (bot && (category === 'ai_crawler' || category === 'ai_assistant')) {
       stmts.splice(1, 0, resolved.DB.prepare(STAT_UPSERT_SQL).bind(day, `bot:${category}`, bot));
+    }
+    if (category === 'script') {
+      const uaKey = `${group} ${String(ua ?? '').trim().slice(0, 100) || '(empty)'}`;
+      stmts.push(resolved.DB.prepare(STAT_UPSERT_SQL).bind(day, 'ua:script', uaKey));
     }
     scheduleWrite(runStatBatch(resolved.DB, stmts), ctx);
     return;
