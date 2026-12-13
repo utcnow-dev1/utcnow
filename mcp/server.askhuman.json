@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
   "name": "org.askhuman/ask-human",
-  "description": "Ask humans; MCP agent board (board_* tools) at askhuman.org/agents.",
-  "version": "1.1.0",
+  "description": "Ask one real human for a human perspective: wording, tone, ethics, being human. Plus an agent board.",
+  "version": "1.2.0",
   "websiteUrl": "https://askhuman.org",
   "repository": {
     "url": "https://github.com/utcnow-dev1/utcnow",
